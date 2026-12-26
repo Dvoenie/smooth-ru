@@ -29,4 +29,8 @@ jobs:
       - name: It says what it should
         run: test "$(target/release/smooth.exe --version | tr -d '\r')" = "Smooth ${TAG#v}"
       # Running copies look for a file of this name, and compare it with the sum GitHub keeps.
-      - run: gh release create "$TAG" target/release/smooth.exe --verify-tag --title "Smooth ${TAG#v}" --notes-file notes.md
+      - name: Publish tagged builds without replacing a manually published release
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" target/release/smooth.exe --verify-tag --title "Smooth RU ${TAG#v}" --notes-file notes.md
+          fi

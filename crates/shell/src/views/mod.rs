@@ -156,7 +156,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}{}", st.tab, home::empty(st))),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
-        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
+        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), format!("{:?}{:?}", st.start_folder, st.folder_edit)),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         What::Storage => ("storage".into(), st.storage.map.as_ref().map_or(String::new(), |m| m.path.clone())),

@@ -259,9 +259,9 @@ fn rows(l: &mut List, p: Page) {
             l.drop(tr("Language"), super::menu::language(cfg.general.language), Menu::Language);
             l.field(tr("What to call you"), "", Field::Name, tr("User"));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
-            l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
+            l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
             let example = st.date(Date::of(st.now), DateStyle::Weekday);
-            l.pick(tr("Date"), "", picks!(cfg.general.date, general.date; &example => DateStyle::Weekday, "DD/MM/YY" => DateStyle::DayMonth, "MM/DD/YY" => DateStyle::MonthDay));
+            l.pick(tr("Date"), "", picks!(cfg.general.date, general.date; &example => DateStyle::Weekday, tr("DD/MM/YY") => DateStyle::DayMonth, tr("MM/DD/YY") => DateStyle::MonthDay));
             l.toggle(tr("Week starts on Monday"), "", cfg.general.week_starts_monday, |c| c.general.week_starts_monday ^= true);
             l.section("Windows");
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
@@ -369,7 +369,7 @@ fn rows(l: &mut List, p: Page) {
             l.pick(
                 tr("Before events"),
                 tr("Your own entries can each have another one: click the bell in the calendar"),
-                picks!(cfg.alerts.remind, alerts.remind; tr("Off") => -1, tr("On time") => 0, "5 min" => 5, "10 min" => 10, "30 min" => 30, "1 h" => 60),
+                picks!(cfg.alerts.remind, alerts.remind; tr("Off") => -1, tr("On time") => 0, tr("5 min") => 5, tr("10 min") => 10, tr("30 min") => 30, tr("1 h") => 60),
             );
             l.section("T3 Code");
             l.pick(

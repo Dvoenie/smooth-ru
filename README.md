@@ -1,5 +1,18 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
-<h1 align="center">Smooth</h1>
+<h1 align="center">Smooth RU</h1>
+
+[**Скачать smooth.exe для Windows 11 x64**](https://github.com/Dvoenie/smooth-ru/releases/latest/download/smooth.exe) · [Все версии](https://github.com/Dvoenie/smooth-ru/releases)
+
+Smooth RU основан на [basarersek/smooth v0.5.13](https://github.com/basarersek/smooth/tree/v0.5.13) и сохраняет возможности обычной версии Smooth. История основной ветки и лицензия GPL-3.0 сохранены.
+
+- **Язык.** На русской Windows интерфейс включается автоматически. Вручную выберите Settings → General → Language → Русский.
+- **Папки.** В «Пуске» нажмите правой кнопкой на приложение и выберите «Переместить в папку…». Введите имя и нажмите Enter или выберите готовую папку. Через меню папки можно переименовать её или разгруппировать приложения.
+- **Предпросмотр.** Наведите мышь на приложение на панели задач или в трее. Если Smooth может сопоставить значок с окнами, появятся миниатюры. Для переключения нажмите на окно, для перелистывания используйте колёсико или стрелки. Вкладки внутри окна браузера не перечисляются.
+- **Обновления.** Начиная с 0.5.14, Smooth RU получает новые версии из [Dvoenie/smooth-ru](https://github.com/Dvoenie/smooth-ru/releases). Для перехода с 0.5.13 завершите Smooth и один раз замените старый EXE новым. Автообновление настраивается в разделе «Настройки → О приложении».
+
+## About Smooth RU
+
+Smooth RU builds on [basarersek/smooth](https://github.com/basarersek/smooth) and adds a Russian interface, Start folders and extended window previews. The upstream feature guide follows.
 
 **This is a modified version of [Smooth by fursonek](https://github.com/fursonek/smooth), a taskbar for Windows 11.** The
 original text follows [further down](#the-original-smooth).
@@ -30,7 +43,7 @@ original text follows [further down](#the-original-smooth).
 
 It also has the fixes that the original received after version 0.4.1.
 
-**[Download smooth.exe](https://github.com/basarersek/smooth/releases/latest)**, or see [how to build it](#building-this-fork).
+**[Download smooth.exe](https://github.com/Dvoenie/smooth-ru/releases/latest)**, or see [how to build it](#building-this-fork).
 
 The pictures below are drawn by the program itself with made up data.
 
@@ -293,11 +306,11 @@ calendars and accounts stay, and *Undo* brings the old settings back until you c
 ### Building this fork
 
 1. Get [Rust](https://rustup.rs), version 1.90 or newer, and the Visual Studio C++ build tools.
-2. Download the source of [this fork](https://github.com/basarersek/smooth).
+2. Download the source of [this fork](https://github.com/Dvoenie/smooth-ru).
 3. Run `cargo build --release` in its folder.
 4. The program is `target\release\smooth.exe`. Start it with `--try` first. That puts it beside the Windows taskbar.
 
-Updates come from the [releases of this fork](https://github.com/basarersek/smooth/releases), not from the original.
+Updates come from the [releases of this fork](https://github.com/Dvoenie/smooth-ru/releases), not from the original.
 
 ## The original Smooth
 
@@ -391,7 +404,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release of this fork](https://github.com/basarersek/smooth/releases/latest). The original is
+Download `smooth.exe` from the [latest release of this fork](https://github.com/Dvoenie/smooth-ru/releases/latest). The original is
 [here](https://github.com/fursonek/smooth/releases/latest). It is one file:
 
 ```
@@ -434,7 +447,7 @@ else talks to the network only once you switch it on:
 
 | | |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/basarersek/smooth/releases) |
+| New versions | nothing about you or your computer, to [GitHub](https://github.com/Dvoenie/smooth-ru/releases) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com). If it does not know the place, what you typed also goes to [Photon](https://photon.komoot.io) |
 | Weather with *Use my location* | your position, rounded to about a kilometre, to Open-Meteo |
 | GitHub activity | your public contributions page, once you enter a user name |
@@ -490,7 +503,7 @@ The film and the banner above are code too: see [`film`](film).
 
 Smooth is made by [fursonek](https://github.com/fursonek/smooth) and the people who helped there. This fork changes it and keeps the same
 licence. The changes are listed under [Fork](CHANGELOG.md#fork) in the list of changes. Please report problems with this fork
-[here](https://github.com/basarersek/smooth), not to the original project.
+[here](https://github.com/Dvoenie/smooth-ru), not to the original project.
 
 The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, `shapes` and `compose` can be used in anything, under
 MIT or Apache 2.0. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.

@@ -65,6 +65,7 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    StartFolder(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
@@ -109,6 +110,7 @@ pub enum Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
     Search,
+    FolderName,
     Todo,
     Rename(u64),
     Agenda,
@@ -149,6 +151,12 @@ pub enum Session {
     ShutDown,
 }
 
+#[derive(Clone, Debug)]
+pub enum FolderEdit {
+    Move(String),
+    Rename(String),
+}
+
 /// A change to the settings.
 pub type Change = Rc<dyn Fn(&mut Config)>;
 
@@ -161,12 +169,18 @@ pub enum Act {
     Close,
     App(String),
     Windows(String),
+    PreviewPage(usize),
     Launch(String),
     Admin(String),
     NewWindow(String),
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    StartFolder(Option<String>),
+    EditFolder(FolderEdit),
+    PickFolder(String),
+    Ungroup(String),
+    TakeOut(String),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -437,6 +451,10 @@ pub struct State {
     pub attention: HashSet<isize>,
     pub badges: HashMap<isize, Rc<Bitmap>>,
     pub tasks: Vec<Task>,
+    pub start_folder: Option<String>,
+    pub folder_edit: Option<FolderEdit>,
+    pub preview_page: usize,
+    pub preview_popup: bool,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
@@ -558,6 +576,10 @@ impl State {
             badges: Default::default(),
             agents: None,
             tasks: vec![],
+            start_folder: None,
+            folder_edit: None,
+            preview_page: 0,
+            preview_popup: false,
             order: vec![],
             taskbar_pins: vec![],
             shortcuts: vec![],

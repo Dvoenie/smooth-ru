@@ -49,7 +49,7 @@ choice!(Clock { Auto, H24, H12 });
 choice!(DateStyle { Weekday, DayMonth, MonthDay });
 choice!(Reach { Listed, Others });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl });
+choice!(Lang { Auto, En, Pl, Ru });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -210,6 +210,8 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+    /// Pinned app id -> Start folder name. The pin list still determines order.
+    pub start_folders: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -391,6 +393,7 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            start_folders: BTreeMap::new(),
         }
     }
 }
@@ -532,6 +535,17 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn start_folders_are_backward_compatible() {
+        let mut c = Config::parse("[bar]\nstart_pins=['a','b']");
+        assert!(c.bar.start_folders.is_empty());
+        c.general.language = Lang::Ru;
+        c.bar.start_folders.insert("a".into(), "Игры".into());
+        let loaded = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(loaded.bar.start_pins, Some(vec!["a".into(), "b".into()]));
+        assert_eq!(loaded.general.language, Lang::Ru);
+        assert_eq!(loaded.bar.start_folders["a"], "Игры");
+    }
     #[test]
     fn the_chosen_town_stands_in_until_a_position_is_known() {
         let at = |lat| Some(Town::around(lat, 1.0));

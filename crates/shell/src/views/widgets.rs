@@ -20,9 +20,8 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Weather => (400.0, 376.0),
         What::Windows(id) => {
-            let n = windows(st, id).len().max(1);
-            let cols = n.min(4) as f32;
-            (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0).min(max))
+            let (cols, rows, pages) = grid(ctx.w, ctx.h, windows(st, id).len(), st.preview_popup);
+            (cols as f32 * 236.0 + 20.0, rows as f32 * 176.0 + 20.0 + if pages > 1 { 36.0 } else { 0.0 })
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
@@ -181,7 +180,7 @@ fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
 fn share(v: f32) -> String {
     let p = v * 100.0;
     let s = if p < 9.95 { format!("{p:.1}%") } else { format!("{p:.0}%") };
-    if smooth_core::i18n::polish() {
+    if smooth_core::i18n::decimal_comma() {
         s.replace('.', ",")
     } else {
         s
@@ -212,7 +211,7 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     ui.right(sky_name(w.sky), rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, c.dim);
     a.cut_top(8.0);
     let row = a.cut_top(24.0).columns(3, 4.0);
-    for (r, (l, v)) in row.into_iter().zip([(tr("Feels like"), degrees(st, w.feels)), (tr("Wind"), format!("{:.0} km/h", w.wind)), (tr("Humidity"), format!("{:.0}%", w.humidity))]) {
+    for (r, (l, v)) in row.into_iter().zip([(tr("Feels like"), degrees(st, w.feels)), (tr("Wind"), format!("{:.0} {}", w.wind, tr("km/h"))), (tr("Humidity"), format!("{:.0}%", w.humidity))]) {
         let lw = ui.p.measure(l, 12.0, 400) + 5.0;
         ui.text(l, r, 12.0, 400, c.faint);
         ui.text(&v, rect(r.x + lw, r.y, r.w - lw, r.h), 12.0, 600, c.dim);
@@ -467,12 +466,40 @@ fn screen(ui: &mut Ui, mut a: Rect) {
     }
 }
 
+// Keep the DWM visuals on the fixed surface. They cannot scroll with the body.
+fn grid(width: f32, height: f32, count: usize, popup: bool) -> (usize, usize, usize) {
+    let count = count.max(1);
+    let cols = (((width - 48.0) / 236.0) as usize).clamp(1, 4).min(count);
+    let needed = count.div_ceil(cols);
+    let mut rows = (((height - 110.0) / 176.0) as usize).max(1).min(needed);
+    if popup {
+        rows = 1;
+    }
+    if rows < needed && rows > 1 && rows as f32 * 176.0 + 146.0 > height {
+        rows -= 1;
+    }
+    (cols, rows, needed.div_ceil(rows))
+}
+
+pub fn page_count(st: &State, ctx: Ctx, id: &str) -> usize {
+    grid(ctx.w, ctx.h, windows(st, id).len(), st.preview_popup).2
+}
+
 /// All windows of one app, as live pictures.
 fn app_windows(ui: &mut Ui, id: &str) {
     let (st, c) = (ui.st, ui.c);
     let list = windows(st, id);
-    for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * 176.0, PREVIEW.0, PREVIEW.1);
+    let (cols, rows, pages) = grid(ui.ctx.w, ui.ctx.h, list.len(), st.preview_popup);
+    let page = st.preview_page.min(pages - 1);
+    let cap = cols * rows;
+    if pages > 1 {
+        let mut foot = ui.p.area().inset(12.0, 6.0).cut_bottom(34.0);
+        ui.icon_button(foot.cut_left(36.0), g::LEFT, tr("Previous"), Act::PreviewPage((page + pages - 1) % pages));
+        ui.icon_button(foot.cut_right(36.0), g::RIGHT, tr("Next"), Act::PreviewPage((page + 1) % pages));
+        ui.center(&format!("{} / {}", page + 1, pages), foot, 13.0, 600, c.text);
+    }
+    for (n, w) in list.iter().skip(page * cap).take(cap).enumerate() {
+        let r = rect(13.0 + (n % cols) as f32 * 236.0, 13.0 + (n / cols) as f32 * 176.0, PREVIEW.0, PREVIEW.1);
         let on = w.hwnd == st.active;
         if on {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));
@@ -491,9 +518,11 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool) {
     ui.text(&w.title, h, 12.0, 400, ui.c.text);
     let shot = rect(r.x + 8.0, r.y + 34.0, r.w - 16.0, r.h - 42.0);
     ui.p.fill(shot, 9.0, ui.c.card);
-    if !w.minimized {
+    // Keep an icon behind the last DWM frame if the minimized window has no image.
+    if !w.minimized || closes {
         ui.out.thumbs.push((w.hwnd, shot));
-    } else if let Some(id) = ui.st.owner.get(&w.hwnd) {
+    }
+    if let Some(id) = ui.st.owner.get(&w.hwnd).filter(|_| w.minimized) {
         ui.picture(&IconRef::App(id.clone()), shot.center(40.0, 40.0));
     }
 }
@@ -531,6 +560,19 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::App;
+    #[test]
+    fn previews_fit_and_every_window_has_a_page() {
+        for (width, height) in [(640.0, 480.0), (1280.0, 720.0), (1920.0, 1080.0)] {
+            for n in 1..100 {
+                for popup in [false, true] {
+                    let (c, r, p) = super::grid(width, height, n, popup);
+                    assert!(c as f32 * 236.0 + 48.0 <= width);
+                    assert!(r as f32 * 176.0 + 110.0 + if p > 1 { 36.0 } else { 0.0 } <= height);
+                    assert_eq!(p, n.div_ceil(c * r));
+                }
+            }
+        }
+    }
     #[test]
     fn a_service_finds_its_program_by_name_or_by_package() {
         let app = |id: &str, name: &str| App { id: id.into(), name: name.into(), ..Default::default() };

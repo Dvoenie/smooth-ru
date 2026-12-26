@@ -317,15 +317,21 @@ pub fn weather(link: &Link, t: &Town) {
 }
 const WHOLE: usize = 3;
 pub fn towns(link: &Link, name: &str) {
-    let (link, name, polish) = (link.clone(), name.to_string(), smooth_core::i18n::polish());
+    let (link, name, polish, russian) = (link.clone(), name.to_string(), smooth_core::i18n::polish(), smooth_core::i18n::russian());
     thread("towns", move || {
         let q = smooth_core::search::encode(&name);
-        let lang = if polish { "pl" } else { "en" };
+        let lang = if russian {
+            "ru"
+        } else if polish {
+            "pl"
+        } else {
+            "en"
+        };
         let known = os::web::get(&format!("https://geocoding-api.open-meteo.com/v1/search?count=30&language={lang}&name={q}")).ok().map(|j| feeds::towns(&j, &name));
         let more = if known.as_deref().is_some_and(feeds::sure) || name.chars().count() < WHOLE {
             None
         } else {
-            let lang = if polish { "default" } else { "en" };
+            let lang = if polish || russian { "default" } else { "en" };
             os::web::get(&format!("https://photon.komoot.io/api/?limit=15&lang={lang}&layer=city&layer=district&layer=county&q={q}")).ok().map(|j| feeds::places(&j))
         };
         let answered = known.is_some() || more.is_some();

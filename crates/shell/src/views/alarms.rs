@@ -110,8 +110,8 @@ pub fn rows(ui: &mut Ui, mut a: Rect) {
 
 fn short(mins: i64) -> String {
     match mins {
-        m if m % 60 == 0 => format!("{} h", m / 60),
-        m => format!("{m} min"),
+        m if m % 60 == 0 => format!("{} {}", m / 60, tr("h")),
+        m => format!("{m} {}", tr("min")),
     }
 }
 pub fn plan(ui: &mut Ui, mut a: Rect) {
@@ -142,7 +142,7 @@ pub fn plan(ui: &mut Ui, mut a: Rect) {
     }
     if left.is_some() {
         let [more, stop] = steps.columns(2, 8.0)[..] else { return };
-        ui.button(more, None, &format!("+{MORE} min"), Kind::Normal, Act::LaterMore);
+        ui.button(more, None, &format!("+{MORE} {}", tr("min")), Kind::Normal, Act::LaterMore);
         ui.button(stop, None, tr("Cancel"), Kind::Primary, Act::LaterStop);
     } else {
         for (m, r) in PRESETS.into_iter().zip(steps.columns(PRESETS.len(), 8.0)) {

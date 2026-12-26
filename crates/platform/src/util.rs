@@ -163,6 +163,10 @@ pub fn set_transparency(on: bool) -> Result<()> {
     }
     Ok(())
 }
+pub fn russian_ui() -> bool {
+    unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() & 0x3ff == 0x19 }
+}
+
 pub fn system_look() -> SystemLook {
     unsafe {
         let mut anim = BOOL(1);

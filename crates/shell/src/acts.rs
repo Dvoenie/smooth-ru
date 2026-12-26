@@ -30,7 +30,7 @@ pub struct At {
 impl App {
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
-        if at.slot == Slot::Menu {
+        if at.slot == Slot::Menu && !matches!(a, Act::PreviewPage(_) | Act::CloseWindow(_)) {
             self.close_menu();
         }
         match a {
@@ -61,6 +61,10 @@ impl App {
 
             Act::App(id) => self.app(&id),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
+            Act::PreviewPage(page) => {
+                self.st.preview_page = page;
+                self.dirty |= topic::APPS;
+            }
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
             Act::NewWindow(id) => self.launch(id, false),
@@ -80,10 +84,32 @@ impl App {
                 let mut v = crate::views::start::pinned(&self.st);
                 v.retain(|p| *p != id);
                 if on {
-                    v.push(id);
+                    v.push(id.clone());
                 }
-                self.set(|c| c.bar.start_pins = Some(v));
+                self.set(|c| {
+                    c.bar.start_pins = Some(v);
+                    if !on {
+                        c.bar.start_folders.remove(&id);
+                    }
+                });
             }
+            Act::StartFolder(name) => self.show_folder(name),
+            Act::EditFolder(edit) => {
+                let mut draft = match &edit {
+                    FolderEdit::Move(_) => TextBox::default(),
+                    FolderEdit::Rename(name) => TextBox::new(name),
+                };
+                draft.select_all();
+                self.st.folder_edit = Some(edit);
+                self.st.drafts.insert(Field::FolderName, draft);
+                self.set_field(Some(Field::FolderName));
+                self.dirty |= topic::VIEW;
+            }
+            Act::PickFolder(name) => self.save_folder(&name),
+            Act::Ungroup(name) => self.set(|c| c.bar.start_folders.retain(|_, v| *v != name)),
+            Act::TakeOut(id) => self.set(|c| {
+                c.bar.start_folders.remove(&id);
+            }),
             Act::Uninstall(id) => {
                 self.expect();
                 self.close(false);
@@ -618,6 +644,49 @@ impl App {
         self.dirty |= topic::AGENDA;
     }
 
+    pub fn show_folder(&mut self, name: Option<String>) {
+        self.st.start_folder = name;
+        self.st.folder_edit = None;
+        self.st.drafts.remove(&Field::FolderName);
+        self.st.drafts.insert(Field::Search, TextBox::default());
+        self.set_field(Some(Field::Search));
+        self.edited(Field::Search);
+        self.focus = None;
+        self.dirty |= topic::VIEW;
+    }
+
+    fn save_folder(&mut self, raw: &str) {
+        let name = raw.trim();
+        if name.is_empty() || name.chars().any(char::is_control) {
+            return;
+        }
+        let Some(edit) = self.st.folder_edit.clone() else { return };
+        match edit {
+            FolderEdit::Move(id) => {
+                let mut pins = crate::views::start::pinned(&self.st);
+                if !pins.contains(&id) {
+                    pins.push(id.clone());
+                }
+                self.set(|c| {
+                    c.bar.start_pins = Some(pins);
+                    c.bar.start_folders.insert(id, name.to_owned());
+                });
+            }
+            FolderEdit::Rename(old) => {
+                if old != name && self.st.cfg.bar.start_folders.values().any(|v| v == name) {
+                    self.say(tr("Folder already exists"), name);
+                    return;
+                }
+                self.set(|c| {
+                    for v in c.bar.start_folders.values_mut().filter(|v| **v == old) {
+                        *v = name.to_owned();
+                    }
+                });
+            }
+        }
+        self.show_folder(None);
+    }
+
     /// Enter in a field, or the button next to it.
     pub fn submit(&mut self, f: Field) {
         let text = self.st.draft(f).trim().to_string();
@@ -626,6 +695,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
+            Field::FolderName => self.save_folder(&text),
             Field::Search | Field::Filter | Field::Clips => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

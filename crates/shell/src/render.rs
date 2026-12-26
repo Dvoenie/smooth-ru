@@ -29,7 +29,7 @@ use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
 const SCREEN: (f32, f32) = (1920.0, 1080.0);
-/// `what out.png [light] [pl] [scale=1.5] [screen=1366x768] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
+/// `what out.png [light] [pl|ru] [scale=1.5] [screen=1366x768] [wall=picture.jpg] [accent=#rrggbb]`; with an accent the
 /// picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -37,11 +37,16 @@ pub fn run(args: &[String]) -> Result<()> {
         let _queue = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })?;
         let has = |f: &str| args.iter().any(|a| a == f);
         let val = |f: &str| args.iter().find_map(|a| a.strip_prefix(f)?.strip_prefix('='));
-        smooth_core::i18n::set_polish(has("pl"));
+        smooth_core::i18n::set_language(has("pl"), has("ru"));
         let gfx = Gfx::new()?;
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let screen = val("screen").and_then(|s| s.split_once('x')).and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or(SCREEN);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        if has("folders") {
+            for id in st.taskbar_pins.iter().take(3) {
+                st.cfg.bar.start_folders.insert(id.clone(), "Работа".to_owned());
+            }
+        }
         st.cfg.general.date = match val("date") {
             Some("day-month") => DateStyle::DayMonth,
             Some("month-day") => DateStyle::MonthDay,
@@ -57,7 +62,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
-            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && *a != "liquid" && *a != "pl" && !a.contains('=')).collect();
+            let names: Vec<_> = args[2.min(args.len())..].iter().filter(|a| *a != "light" && *a != "liquid" && *a != "pl" && *a != "ru" && *a != "folders" && !a.contains('=')).collect();
             // Sharp enough to be seen from up close.
             crate::icons::SIZE.store(256, std::sync::atomic::Ordering::Relaxed);
             let picture = |f: &str| val(f).and_then(|p| os::image::load(p, 512).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));

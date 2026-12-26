@@ -607,7 +607,9 @@ impl App {
             Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
-                if self.soft {
+                if self.preview_menu() {
+                    self.close_menu();
+                } else if self.soft {
                     self.close(false);
                 }
             }
@@ -1061,6 +1063,7 @@ impl App {
                     let (start, bar) = (start.map(without), bar.map(without));
                     self.set(|c| {
                         c.bar.start_pins = start.or(c.bar.start_pins.take());
+                        c.bar.start_folders.remove(&id);
                         c.bar.pins = bar.or(c.bar.pins.take());
                     });
                 }
@@ -1204,11 +1207,8 @@ impl App {
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
-        smooth_core::i18n::set_polish(match cfg.general.language {
-            Lang::Auto => sys.polish,
-            Lang::En => false,
-            Lang::Pl => true,
-        });
+        let auto = cfg.general.language == Lang::Auto;
+        smooth_core::i18n::set_language(cfg.general.language == Lang::Pl || (auto && sys.polish), cfg.general.language == Lang::Ru || (auto && util::russian_ui()));
         let dark = match cfg.look.theme {
             Theme::Dark => true,
             Theme::Light => false,
@@ -1413,8 +1413,9 @@ impl App {
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
         let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
+        let folders = st.cfg.bar.start_folders.iter().filter_map(|(id, name)| mend(std::slice::from_ref(id)).pop().map(|key| (key, name.clone()))).collect();
         st.taskbar_pins = mend(&st.taskbar_pins);
-        self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
+        self.set(|c| (c.bar.pins, c.bar.start_pins, c.bar.start_folders) = (bar, start, folders));
     }
 
     /// Read the list of windows and match them with apps.
@@ -1458,6 +1459,12 @@ impl App {
         st.badges.retain(|h, _| wins::exists(*h));
         let gone: Vec<isize> = self.switch_all.iter().filter(|h| !wins::exists(**h)).copied().collect();
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        if self.shown.menu.as_ref().is_some_and(|p| matches!(&p.what, What::Windows(id) if !self.st.owner.values().any(|o| o == id))) {
+            self.close_menu();
+        }
+        if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
+            self.close(false);
+        }
         for h in gone {
             self.leave_out(h);
         }
@@ -1678,6 +1685,10 @@ impl App {
             s.island(island).or_else(|| s.island(Island::Pill))
         });
         let fresh = own.is_none_or(|p| p.what != what);
+        if matches!(what, What::Windows(_)) {
+            self.st.preview_page = 0;
+            self.st.preview_popup = false;
+        }
         if fresh {
             self.st.undo = None;
         }
@@ -1710,6 +1721,10 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        if matches!(what, What::Windows(_)) {
+            self.st.preview_page = 0;
+            self.st.preview_popup = false;
+        }
         self.begin();
         self.shown.panel = Some(Panel { what, monitor, from });
         self.st.undo = None;
@@ -1767,6 +1782,8 @@ impl App {
                     self.to.index.send(index::Cmd::Look);
                 }
                 self.st.files_found = 0;
+                self.st.start_folder = None;
+                self.st.folder_edit = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
@@ -1873,8 +1890,12 @@ impl App {
         self.st.wifi_ask = None;
         self.st.drafts.remove(&Field::WifiPassword);
     }
+    pub fn preview_menu(&self) -> bool {
+        matches!(self.shown.menu.as_ref().map(|p| &p.what), Some(What::Windows(_)))
+    }
     pub fn close_menu(&mut self) {
         if self.shown.menu.take().is_some() {
+            self.st.preview_popup = false;
             self.focus = None;
             self.dirty |= topic::VIEW;
         }
@@ -2324,6 +2345,9 @@ impl App {
         }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
             self.windows();
+        }
+        if self.st.start_folder.as_ref().is_some_and(|name| !now.bar.start_folders.values().any(|v| v == name)) {
+            self.st.start_folder = None;
         }
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);

@@ -284,9 +284,32 @@ impl App {
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
+        // A preview above Quick settings or the overflow list must leave its parent open.
+        if self.preview_menu() {
+            if matches!(hit, Some((_, Slot::Menu, _))) {
+                self.cancel(Tick::Unhover);
+                return;
+            }
+            if matches!(spot, Some((Act::Tray(_) | Act::App(_), _))) {
+                self.cancel(Tick::Unhover);
+                self.after(Tick::Tip, 100);
+                return;
+            }
+            self.after(Tick::Unhover, 320);
+        }
+        if matches!((&spot, self.panel()), (Some((Act::Tray(_), _)), Some(What::Quick(_))) | (Some((Act::App(_), _)), Some(What::Widget(Island::Apps)))) {
+            self.after(Tick::Tip, 350);
+            return;
+        }
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
-        let rest = if calling { 1000 } else { 450 };
+        let rest = if calling {
+            1000
+        } else if matches!(spot, Some((Act::App(_), _))) {
+            320
+        } else {
+            450
+        };
         let windows = match &spot {
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
             _ => None,
@@ -324,11 +347,43 @@ impl App {
     pub fn show_tip(&mut self) {
         let Some((win, slot, Some(place))) = self.hover else { return };
         let Some(n) = self.index(win) else { return };
-        if !matches!(self.grab, Grab::None) || self.shown.menu.is_some() {
+        if !matches!(self.grab, Grab::None) || (self.shown.menu.is_some() && !self.preview_menu()) {
             return;
         }
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         let mon = self.screens[n].m.id;
+        let group = match (&s.act, self.panel()) {
+            (Act::Tray(i), Some(What::Quick(_))) => {
+                let pid = self.st.tray.get(*i).map(smooth_platform::tray::owner_pid).unwrap_or(0);
+                let owner = |w: &smooth_platform::wins::Win| self.st.owner.get(&w.hwnd).filter(|id| !id.is_empty());
+                self.st
+                    .wins
+                    .iter()
+                    .find(|w| pid != 0 && w.pid == pid)
+                    .and_then(owner)
+                    .or_else(|| {
+                        // A separate tray process may share the executable with one window group.
+                        // Avoid guessing between distinct profiles of the same application.
+                        let path = (pid != 0).then(|| smooth_platform::util::process_path(pid)).flatten()?;
+                        let mut groups = self.st.wins.iter().filter(|w| !w.exe.is_empty() && w.exe.eq_ignore_ascii_case(&path)).filter_map(owner);
+                        let first = groups.next()?;
+                        groups.all(|other| other == first).then_some(first)
+                    })
+                    .cloned()
+            }
+            (Act::App(id), Some(What::Widget(Island::Apps))) if self.st.owner.values().any(|x| x == id) => Some(id.clone()),
+            _ => None,
+        };
+        if let Some(id) = group {
+            self.st.preview_page = 0;
+            self.st.preview_popup = true;
+            self.shown.menu = Some(Panel { what: What::Windows(id), monitor: mon, from: r });
+            self.dirty |= topic::VIEW | topic::APPS;
+            return;
+        }
+        if self.preview_menu() {
+            self.close_menu();
+        }
         if let (Act::App(id), Slot::Bar(_)) = (&s.act, slot) {
             if self.st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty()) {
                 if self.soft || self.shown.panel.is_none() {
@@ -363,9 +418,12 @@ impl App {
         self.show_focus(None);
         let hit = self.screens[n].hit(&self.st, x, y);
         if self.shown.menu.is_some() && !matches!(hit, Some((Slot::Menu, _))) {
+            let preview = self.preview_menu();
             self.close_menu();
-            // The menu was in the way of whatever is under it: this click only closed it.
-            return;
+            if !preview {
+                // The menu was in the way of whatever is under it: this click only closed it.
+                return;
+            }
         }
         let Some((slot, place)) = hit else { return };
         if slot == Slot::Sheet {
@@ -648,6 +706,13 @@ impl App {
         let (x, y) = self.screens[n].point(x, y);
         let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
         let shown = self.screens[n].surface(slot);
+        if let Some(What::Windows(id)) = shown.map(|s| &s.what) {
+            let pages = crate::views::widgets::page_count(&self.st, self.screens[n].ctx, id);
+            let current = self.st.preview_page.min(pages - 1);
+            self.st.preview_page = if delta < 0 { (current + 1).min(pages - 1) } else { current.saturating_sub(1) };
+            self.dirty |= topic::APPS;
+            return;
+        }
         let dial = shown.filter(|s| s.what == What::Home).zip(place).and_then(|(s, p)| s.page.spot(p)).and_then(|s| match &s.act {
             Act::Slide(to @ (Slide::App(_) | Slide::Volume)) => Some(to.clone()),
             _ => None,
@@ -693,6 +758,7 @@ impl App {
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
+            What::Start if self.st.folder_edit.is_some() => Some(Field::FolderName),
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             _ => None,
@@ -795,9 +861,16 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let searching = self.panel() == Some(&What::Start) && self.st.folder_edit.is_none() && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
+            VK_ESCAPE if self.panel() == Some(&What::Start) && self.st.folder_edit.is_some() => {
+                self.st.folder_edit = None;
+                self.set_field(Some(Field::Search));
+                self.dirty |= topic::VIEW;
+                return;
+            }
+            VK_ESCAPE if self.panel() == Some(&What::Start) && !searching && self.st.start_folder.is_some() => return self.show_folder(None),
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
@@ -902,6 +975,7 @@ impl App {
         let p = self.shown.menu.as_ref().or(self.front_panel())?;
         let n = self.screens.iter().position(|s| s.m.id == p.monitor)?;
         let slot = match &p.what {
+            _ if self.shown.menu.is_some() => Slot::Menu,
             What::Menu(_) => Slot::Menu,
             w if movable(w) => Slot::Sheet,
             w => crate::overlay::grows_from(&self.st, w).map_or(Slot::Pop, Slot::Bar),

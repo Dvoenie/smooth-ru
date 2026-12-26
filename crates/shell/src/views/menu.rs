@@ -21,13 +21,14 @@ const GAP: f32 = 9.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
 const NOTHING: char = '\0';
-const LANGUAGES: [Lang; 3] = [Lang::Auto, Lang::En, Lang::Pl];
+const LANGUAGES: [Lang; 4] = [Lang::Auto, Lang::En, Lang::Pl, Lang::Ru];
 
 pub fn language(l: Lang) -> &'static str {
     match l {
         Lang::Auto => tr("Automatic"),
         Lang::En => "English",
         Lang::Pl => "Polski",
+        Lang::Ru => "Русский",
     }
 }
 
@@ -91,12 +92,17 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::StartFolder(name) => vec![i(g::EDIT, tr("Rename"), Act::EditFolder(FolderEdit::Rename(name.clone()))), i(g::UNPIN, tr("Ungroup apps"), Act::Ungroup(name.clone()))],
         Menu::StartApp(id) => {
             let [run, pins, gone] = search::with_app(st, id);
             let mut v = vec![i(g::WINDOW, tr("Open"), Act::Launch(id.clone()))];
             v.extend(run.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             v.push(None);
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
+            v.push(i(g::FOLDER, tr("Move to folder…"), Act::EditFolder(FolderEdit::Move(id.clone()))));
+            if st.cfg.bar.start_folders.contains_key(id) {
+                v.push(i(g::BACK, tr("Remove from folder"), Act::TakeOut(id.clone())));
+            }
             if !gone.is_empty() {
                 v.push(None);
                 v.extend(gone.into_iter().map(|(glyph, label, act)| bad(glyph, label, act)));

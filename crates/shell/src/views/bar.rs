@@ -611,7 +611,7 @@ pub fn call(st: &State) -> Option<Call> {
     };
     let sub = |s: i64| format!("{} {}", tr("in"), countdown(s));
     let left = l.left().as_secs_f32().ceil() as i64;
-    let more = format!("+{} min", crate::alarms::MORE);
+    let more = format!("+{} {}", crate::alarms::MORE, tr("min"));
     Some(Call { title: title.into(), sub: sub(left), widest: sub(600), buttons: [(more, Act::LaterMore), (tr("Cancel").into(), Act::LaterStop)] })
 }
 pub fn call_mark(ui: &mut Ui, r: Rect) {
@@ -829,7 +829,7 @@ fn pill(f: &mut Flow, st: &State, what: Pill) {
             let w = f.sh.measure(&e.title, 13.0, 600, None).0.min(210.0).ceil() + 1.0;
             f.add(w, |ui, r| ui.text(&e.title, r, 13.0, 600, c.text));
             f.gap(8.0);
-            f.text(&if min > 0 { format!("{} {min} min", tr("in")) } else { tr("now").to_string() }, 12.5, 400, c.dim);
+            f.text(&if min > 0 { format!("{} {min} {}", tr("in"), tr("min")) } else { tr("now").to_string() }, 12.5, 400, c.dim);
             f.gap(18.0);
         }
     }

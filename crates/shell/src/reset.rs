@@ -16,7 +16,7 @@ pub fn reset(page: Option<Page>, cfg: &Config) -> Config {
         Page::Look => c.look = usual.look,
         Page::Bar => {
             let b = c.bar;
-            c.bar = Bar { pins: b.pins, hidden_apps: b.hidden_apps, icons: b.icons, start_pins: b.start_pins, ..usual.bar };
+            c.bar = Bar { pins: b.pins, hidden_apps: b.hidden_apps, icons: b.icons, start_pins: b.start_pins, start_folders: b.start_folders, ..usual.bar };
         }
         Page::Scroll => c.scroll = Scroll { own: c.scroll.own, ..usual.scroll },
         Page::Home => c.home = Home { agents: c.home.agents, ..usual.home },
