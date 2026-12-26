@@ -612,3 +612,4 @@ MM/DD/YY = MM/DD/YY
 10 min = 10 min
 30 min = 30 min
 1 h = 1 h
+Smooth settings = Ustawienia Smooth

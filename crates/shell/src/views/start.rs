@@ -125,6 +125,10 @@ pub fn draw(ui: &mut Ui) {
         let b = foot.cut_right(40.0);
         ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
     }
+    let settings = foot.cut_right(40.0).center(36.0, 36.0);
+    let label = tr("Smooth settings");
+    super::welcome::mark(ui, settings.center(16.0, 16.0));
+    ui.spot(settings, label, 18.0, Act::Open(What::Settings(Page::General))).tip = Some(label.into());
 }
 fn recent(st: &State) -> usize {
     if root(st) && st.cfg.search.recent {

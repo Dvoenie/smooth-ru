@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.5.15
+
+### Настройки Smooth в меню «Пуск»
+
+- В нижнем ряду слева от шестерёнки Windows появилась кнопка с логотипом Smooth. Нажмите её, чтобы открыть раздел «Общие» в настройках Smooth.
+- При наведении появляется подсказка «Настройки Smooth». Соседняя шестерёнка по-прежнему открывает параметры Windows.
+
+### Установка
+
+Для Windows 11 x64 скачайте smooth.exe. В Smooth RU 0.5.14 можно открыть «Настройки → О приложении → Проверить обновления».
+
 ## 0.5.14
 
 ### Smooth RU для Windows 11 x64

@@ -612,3 +612,4 @@ MM/DD/YY = ММ/ДД/ГГ
 10 min = 10 мин
 30 min = 30 мин
 1 h = 1 ч
+Smooth settings = Настройки Smooth
