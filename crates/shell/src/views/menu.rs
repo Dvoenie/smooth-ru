@@ -49,10 +49,60 @@ pub fn question(st: &State, id: &str) -> String {
 pub fn bin_question(path: &str) -> String {
     tr("Move {} to the recycle bin?").replace("{}", super::storage::name(path))
 }
+pub(super) fn batch_name(path: &str) -> &str {
+    path.rsplit(['\\', '/']).next().unwrap_or(path)
+}
+
+/// Show enough of the parent path to tell identically named scripts apart.
+fn batch_label(files: &[String], path: &str) -> String {
+    let mut suffix = std::path::Path::new(batch_name(path)).to_path_buf();
+    for parent in std::path::Path::new(path).ancestors().skip(1) {
+        if files.iter().filter(|p| std::path::Path::new(p).ends_with(&suffix)).take(2).count() <= 1 {
+            break;
+        }
+        let Some(dir) = parent.file_name() else { return path.to_owned() };
+        suffix = std::path::Path::new(dir).join(suffix);
+    }
+    suffix.to_string_lossy().into_owned()
+}
+
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
     let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
     match m {
+        Menu::Zapret => {
+            let paths = &st.cfg.bar.zapret_files;
+            let mut rows = vec![];
+            if let Some(first) = paths.first() {
+                let change = if paths.len() == 1 { Act::ChooseZapret(Some(first.clone())) } else { Act::Open(What::Menu(Menu::ZapretReplace)) };
+                rows.push(i(g::EDIT, tr("Replace a .bat file…"), change));
+            }
+            rows.push(i(g::ADD, tr("Add a .bat file…"), Act::ChooseZapret(None)));
+            if !paths.is_empty() {
+                rows.push(None);
+                rows.push(i(g::UNPIN, tr("Remove from list…"), Act::Open(What::Menu(Menu::ZapretRemove))));
+            }
+            rows
+        }
+        Menu::ZapretRun | Menu::ZapretReplace | Menu::ZapretRemove => {
+            let files = &st.cfg.bar.zapret_files;
+            let title = match m {
+                Menu::ZapretRun => tr("Zapret · Run"),
+                Menu::ZapretReplace => tr("Zapret · Replace"),
+                _ => tr("Zapret · Remove from list"),
+            };
+            let mut rows = vec![i(QUESTION, title, Act::None)];
+            for p in files {
+                let path = p.clone();
+                let (glyph, act) = match m {
+                    Menu::ZapretRun => (g::BOLT, Act::RunZapret(Some(path))),
+                    Menu::ZapretReplace => (g::EDIT, Act::ChooseZapret(Some(path))),
+                    _ => (g::UNPIN, Act::Set(Rc::new(move |c| c.bar.zapret_files.retain(|v| v != &path)))),
+                };
+                rows.push(i(glyph, &batch_label(files, p), act));
+            }
+            rows
+        }
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();
@@ -208,12 +258,30 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
-    (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
+    let h = v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0;
+    let h = if batch_list(m) { h.min((ctx.h - 100.0).max(ROW * 2.0 + 14.0)) } else { h };
+    (w.ceil() + 68.0, h)
+}
+
+fn batch_list(m: &Menu) -> bool {
+    matches!(m, Menu::ZapretRun | Menu::ZapretReplace | Menu::ZapretRemove)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
+    let a = ui.p.area().inset(7.0, 7.0);
+    if batch_list(m) {
+        ui.out.body = Some((a, (ui.st.cfg.bar.zapret_files.len() + 1) as f32 * ROW));
+    } else {
+        rows(ui, m, a);
+    }
+}
+
+pub fn body(ui: &mut Ui, m: &Menu) {
+    rows(ui, m, ui.p.area());
+}
+
+fn rows(ui: &mut Ui, m: &Menu, mut a: smooth_core::Rect) {
     let c = ui.c;
-    let mut a = ui.p.area().inset(7.0, 7.0);
     for i in items(ui.st, ui.ctx.monitor, m) {
         let Some(i) = i else {
             let r = a.cut_top(GAP);
@@ -234,5 +302,30 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         }
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn zapret_actions_target_the_selected_path_without_running_on_edit() {
+        let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let (a, b) = (r"D:\old\general.bat", r"D:\new\general.bat");
+        st.cfg.bar.zapret_files = vec![a.into(), b.into()];
+        let list = |menu| items(&st, 1, &menu).into_iter().flatten().collect::<Vec<_>>();
+        let add = list(Menu::Zapret);
+        assert!(matches!(add[0].act, Act::Open(What::Menu(Menu::ZapretReplace))));
+        assert!(matches!(add[1].act, Act::ChooseZapret(None)));
+        let run = list(Menu::ZapretRun);
+        assert_eq!(run[1].label, r"old\general.bat");
+        assert_eq!(run[2].label, r"new\general.bat");
+        assert!(matches!(&run[1].act, Act::RunZapret(Some(path)) if path == a));
+        assert!(matches!(&list(Menu::ZapretReplace)[2].act, Act::ChooseZapret(Some(path)) if path == b));
+        let remove = list(Menu::ZapretRemove);
+        let Act::Set(remove_one) = &remove[1].act else { panic!() };
+        remove_one(&mut st.cfg);
+        assert_eq!(st.cfg.bar.zapret_files, [b]);
+        assert!(matches!(&items(&st, 1, &Menu::Zapret)[0].as_ref().unwrap().act, Act::ChooseZapret(Some(path)) if path == b));
     }
 }

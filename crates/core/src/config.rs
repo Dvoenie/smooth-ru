@@ -236,11 +236,27 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Pinned app id -> Start folder name. The pin list still determines order.
     pub start_folders: BTreeMap<String, String>,
+    /// Absolute paths chosen in the Start footer. Only opened by an explicit click.
+    pub zapret_files: Vec<String>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
 }
 
 impl Bar {
+    /// Update the selected entry in place. A stale dialog must never overwrite a different entry.
+    pub fn save_zapret(&mut self, old: Option<&str>, path: String) -> bool {
+        let index = old.and_then(|s| self.zapret_files.iter().position(|p| p == s));
+        if self.zapret_files.iter().enumerate().any(|(i, p)| Some(i) != index && p.eq_ignore_ascii_case(&path)) {
+            return false;
+        }
+        match index {
+            Some(i) => self.zapret_files[i] = path,
+            None if old.is_none() => self.zapret_files.push(path),
+            None => return false,
+        }
+        true
+    }
+
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -462,6 +478,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             start_folders: BTreeMap::new(),
+            zapret_files: vec![],
             tray_pins: vec![],
         }
     }
@@ -614,15 +631,33 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn zapret_replaces_only_the_selected_shortcut_and_rejects_duplicates() {
+        let mut b = Bar::default();
+        let (a, b1, b2) = (r"D:\old\general.bat", r"D:\alt.bat", r"D:\new\general.bat");
+        assert!(b.save_zapret(None, a.into()));
+        assert!(b.save_zapret(None, b1.into()));
+        assert!(!b.save_zapret(None, a.to_uppercase()));
+        assert!(!b.save_zapret(Some(a), b1.into()));
+        assert!(b.save_zapret(Some(a), b2.into()));
+        assert!(!b.save_zapret(Some(a), a.into()));
+        assert_eq!(b.zapret_files, [b2, b1]);
+        let config = Config { bar: b, ..Default::default() };
+        assert_eq!(Config::parse(&toml::to_string(&config).unwrap()).bar.zapret_files, [b2, b1]);
+    }
+
+    #[test]
     fn start_folders_are_backward_compatible() {
         let mut c = Config::parse("[bar]\nstart_pins=['a','b']");
         assert!(c.bar.start_folders.is_empty());
+        assert!(c.bar.zapret_files.is_empty());
+        c.bar.zapret_files.push(r"D:\Программы\Zapret\general (ALT).bat".into());
         c.general.language = "ru".into();
         c.bar.start_folders.insert("a".into(), "Игры".into());
         let loaded = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert_eq!(loaded.bar.start_pins, Some(vec!["a".into(), "b".into()]));
         assert_eq!(loaded.general.language, "ru");
         assert_eq!(loaded.bar.start_folders["a"], "Игры");
+        assert_eq!(loaded.bar.zapret_files, c.bar.zapret_files);
     }
     #[test]
     fn the_chosen_town_stands_in_until_a_position_is_known() {

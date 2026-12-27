@@ -281,6 +281,21 @@ fn pick(st: &mut State, name: &str, screen: (f32, f32)) -> Option<Vec<What>> {
         }
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
+        "start-drag" => {
+            for id in st.taskbar_pins.iter().take(2) {
+                st.cfg.bar.start_folders.insert(id.clone(), "Работа".to_owned());
+            }
+            st.folder_drag = Some(("Работа".to_string(), 2));
+            What::Start
+        }
+        "menu-zapret" | "menu-zapret-run" | "menu-zapret-replace" => {
+            st.cfg.bar.zapret_files = [r"D:\Zapret 1\general.bat", r"D:\Zapret 2\general.bat", r"D:\Zapret 2\general (ALT).bat"].map(String::from).to_vec();
+            What::Menu(match name {
+                "menu-zapret-run" => Menu::ZapretRun,
+                "menu-zapret-replace" => Menu::ZapretReplace,
+                _ => Menu::Zapret,
+            })
+        }
         "menu-seconds" => What::Menu(Menu::Seconds),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),

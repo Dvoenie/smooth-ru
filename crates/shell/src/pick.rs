@@ -14,12 +14,25 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Blocks, so call it on its own thread.
 pub fn file() -> Option<String> {
+    choose(tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), None)
+}
+
+pub fn batch(run: bool) -> Option<String> {
+    let title = if run { tr("Choose and run a Zapret .bat file") } else { tr("Choose a Zapret .bat file") };
+    choose(tr("Batch files (*.bat)"), w!("*.bat"), Some(title))
+}
+
+fn choose(label: &str, pattern: PCWSTR, title: Option<&str>) -> Option<String> {
     unsafe {
         CoUninitialize();
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
-        let name = HSTRING::from(tr("Picture"));
-        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp") }]).ok()?;
+        let name = HSTRING::from(label);
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: pattern }]).ok()?;
+        if let Some(title) = title {
+            d.SetTitle(&HSTRING::from(title)).ok()?;
+            d.SetOptions(d.GetOptions().ok()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST).ok()?;
+        }
         d.Show(None).ok()?;
         d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
     }

@@ -72,6 +72,7 @@ pub enum Msg {
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    Zapret(Option<String>, Result<Option<String>, &'static str>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -570,4 +571,93 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+/// Resolve the file off the UI thread, including when a removable drive has gone away.
+pub fn zapret(link: &Link, saved: Option<String>, run: bool) {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    let link = link.clone();
+    thread("zapret", move || {
+        if BUSY.swap(true, SeqCst) {
+            return;
+        }
+        let result = batch_action(saved.clone(), run, |path| std::path::Path::new(path).is_file(), crate::pick::batch, os::util::open);
+        link.send(Msg::Zapret(saved, result));
+        BUSY.store(false, SeqCst);
+    });
+}
+
+/// A re-selection only changes the shortcut. A cancelled dialog leaves it untouched.
+fn batch_action(saved: Option<String>, run: bool, exists: impl Fn(&str) -> bool, choose: impl FnOnce(bool) -> Option<String>, open: impl FnOnce(&str) -> bool) -> Result<Option<String>, &'static str> {
+    let valid = |s: &str| {
+        let p = std::path::Path::new(s);
+        p.is_absolute() && !s.contains('\0') && p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("bat")) && exists(s)
+    };
+    let path = match saved {
+        Some(path) if run && valid(&path) => path,
+        _ => match choose(run) {
+            None => return Ok(None),
+            Some(path) if valid(&path) => path,
+            _ => return Err(tr("Select an existing .bat file")),
+        },
+    };
+    // Hand the path to ShellExecute as a file, with its own working directory and no command string.
+    if run && !open(&path) {
+        return Err(tr("Could not start Zapret. Right-click its button to choose another .bat file."));
+    }
+    Ok(Some(path))
+}
+
+#[cfg(test)]
+mod zapret_tests {
+    use super::*;
+    const OLD: &str = r"D:\Программы\Zapret\general (ALT).bat";
+    const NEW: &str = r"D:\Zapret 2\general.BAT";
+
+    #[test]
+    fn first_click_selects_and_runs_then_reuses_the_saved_path() {
+        let picked = batch_action(
+            None,
+            true,
+            |_| true,
+            |run| {
+                assert!(run);
+                Some(OLD.into())
+            },
+            |p| p == OLD,
+        )
+        .unwrap();
+        assert_eq!(picked.as_deref(), Some(OLD));
+        assert_eq!(batch_action(picked, true, |_| true, |_| panic!(), |p| p == OLD).unwrap().as_deref(), Some(OLD));
+    }
+
+    #[test]
+    fn changing_does_not_run_and_cancel_does_not_replace() {
+        assert_eq!(
+            batch_action(
+                Some(OLD.into()),
+                false,
+                |_| true,
+                |run| {
+                    assert!(!run);
+                    Some(NEW.into())
+                },
+                |_| panic!()
+            )
+            .unwrap()
+            .as_deref(),
+            Some(NEW)
+        );
+        assert_eq!(batch_action(Some(OLD.into()), false, |_| true, |_| None, |_| panic!()), Ok(None));
+        assert_eq!(batch_action(None, true, |_| true, |_| None, |_| panic!()), Ok(None));
+    }
+
+    #[test]
+    fn missing_path_reopens_picker_and_invalid_files_are_never_launched() {
+        assert_eq!(batch_action(Some(OLD.into()), true, |p| p == NEW, |_| Some(NEW.into()), |p| p == NEW).unwrap().as_deref(), Some(NEW));
+        for file in ["relative.bat", r"C:\test.bat.exe", r"C:\missing.bat", r"C:\run.cmd"] {
+            assert!(batch_action(None, true, |p| !p.contains("missing"), |_| Some(file.into()), |_| panic!()).is_err());
+        }
+        assert!(batch_action(None, true, |_| true, |_| Some(NEW.into()), |_| false).is_err());
+    }
 }

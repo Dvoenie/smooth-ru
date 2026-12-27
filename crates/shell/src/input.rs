@@ -39,6 +39,12 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
+    Folder {
+        win: isize,
+        slot: Slot,
+        name: String,
+        count: usize,
+    },
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
@@ -137,6 +143,16 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
+                    (_, Some(name)) if far > APP_DRAG && matches!(place, Place::Body(_)) && self.panel() == Some(&What::Start) => {
+                        let (slot, place) = (*slot, *place);
+                        let count = crate::views::start::folder_slots(&self.st);
+                        self.hide_tip();
+                        self.squeeze(n, slot, false);
+                        self.feel(n, slot, place, None);
+                        self.point(n, None);
+                        self.grab = Grab::Folder { win: h, slot, name, count };
+                        self.drag_folder(n, x, y);
+                    }
                     (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
                         self.hide_tip();
@@ -178,6 +194,7 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
+            Grab::Folder { .. } => self.drag_folder(n, x, y),
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
@@ -416,7 +433,7 @@ impl App {
 
     fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
-        if matches!(self.grab, Grab::Window) {
+        if matches!(self.grab, Grab::Window | Grab::Folder { .. }) {
             // Any other button means "never mind".
             win::capture(None);
             return self.let_go();
@@ -524,7 +541,7 @@ impl App {
 
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
-        if matches!(self.grab, Grab::Window) {
+        if matches!(self.grab, Grab::Window | Grab::Folder { .. }) {
             self.moved(h, sx, sy);
         }
         let (x, y) = self.screens[n].desktop_point(sx, sy);
@@ -576,6 +593,18 @@ impl App {
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
+            Grab::Folder { .. } => {
+                self.cancel(Tick::FolderScroll);
+                if let Some((name, to)) = self.st.folder_drag.take() {
+                    self.dirty |= topic::VIEW;
+                    if button == Button::Left && self.panel() == Some(&What::Start) && crate::views::start::folder_slots(&self.st) > 0 {
+                        let pins = crate::views::start::pinned(&self.st);
+                        if let Some(order) = smooth_core::start::move_folder(pins, &self.st.cfg.bar.start_folders, &name, to) {
+                            self.set(|c| c.bar.start_pins = Some(order));
+                        }
+                    }
+                }
+            }
             Grab::Island(..) => {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
@@ -600,6 +629,11 @@ impl App {
                 }
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
+            Grab::Folder { .. } => {
+                self.cancel(Tick::FolderScroll);
+                self.st.folder_drag = None;
+                self.dirty |= topic::VIEW;
+            }
             Grab::App(id, win) => {
                 if let Some(n) = self.index(win) {
                     self.drop_app(n, &id);
@@ -666,6 +700,43 @@ impl App {
         if let (Slide::Seek, Some(t)) = (s, &self.st.track) {
             let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
         }
+    }
+
+    fn folder_destination(&self, n: usize, x: f32, y: f32) -> Option<(usize, f32)> {
+        let Grab::Folder { win, slot, count, .. } = &self.grab else { return None };
+        let screen = &self.screens[n];
+        let s = screen.surface(*slot).filter(|s| screen.input == *win && s.what == What::Start)?;
+        let (area, offset) = s.page.viewport()?;
+        let (x, y) = s.local(x, y)?;
+        if !area.contains(x, y) {
+            return None;
+        }
+        let at = crate::views::start::drop_at(*count, area.w, x - area.x, y - area.y + offset)?;
+        Some((at, crate::views::start::edge_scroll(*count, area.h, y - area.y, offset)))
+    }
+
+    fn drag_folder(&mut self, n: usize, x: f32, y: f32) {
+        let Grab::Folder { name, .. } = &self.grab else { return };
+        let dest = self.folder_destination(n, x, y);
+        let target = dest.map(|(i, _)| i);
+        if target != self.st.folder_drag.as_ref().map(|(_, i)| *i) {
+            self.st.folder_drag = target.map(|i| (name.clone(), i));
+            self.dirty |= topic::VIEW;
+        }
+        if dest.is_some_and(|(_, by)| by != 0.0) {
+            self.after(Tick::FolderScroll, 170);
+        } else {
+            self.cancel(Tick::FolderScroll);
+        }
+    }
+
+    pub fn scroll_folder(&mut self) {
+        let Grab::Folder { win, slot, .. } = self.grab else { return };
+        let Some(n) = self.index(win) else { return };
+        let (x, y) = self.screens[n].desktop_point(self.last.0, self.last.1);
+        let Some((_, by)) = self.folder_destination(n, x, y).filter(|(_, by)| *by != 0.0) else { return };
+        let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.each(cx, |cx, page, w| page.scroll(cx, w, by, false)));
+        self.drag_folder(n, x, y);
     }
 
     fn drag_app(&mut self, n: usize, x: f32) {
@@ -753,6 +824,10 @@ impl App {
         }
         let gliding = self.trying.is_some();
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.each(cx, |cx, p, w| p.scroll(cx, w, -delta as f32 / 120.0 * NOTCH, gliding)));
+        if matches!(self.grab, Grab::Folder { .. }) {
+            self.drag_folder(n, x, y);
+            return;
+        }
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();
@@ -889,7 +964,7 @@ impl App {
         }
     }
     pub fn typed(&mut self, c: char) {
-        if self.key_used || c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
+        if matches!(self.grab, Grab::Folder { .. }) || self.key_used || c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
             return;
         }
         if self.shown.menu.is_some() {
@@ -929,6 +1004,13 @@ impl App {
     fn key_down(&mut self, k: u16) {
         let k = VIRTUAL_KEY(k);
         self.key_used = false;
+        if matches!(self.grab, Grab::Folder { .. }) {
+            if k == VK_ESCAPE {
+                self.let_go();
+                win::capture(None);
+            }
+            return;
+        }
         if self.composing() {
             return;
         }

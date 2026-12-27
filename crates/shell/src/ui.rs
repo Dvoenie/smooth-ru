@@ -119,7 +119,7 @@ pub struct Spot {
     pub value: f32,
     /// Shown in a bubble while hovering.
     pub tip: Option<String>,
-    /// Can be dragged along the bar.
+    /// App id on the bar, or folder name in the pinned grid of Start.
     pub drag: Option<String>,
     /// Something of the stash that can be dragged into other programs.
     pub take: Option<u64>,

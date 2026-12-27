@@ -101,6 +101,14 @@ impl App {
                 });
             }
             Act::StartFolder(name) => self.show_folder(name),
+            Act::RunZapret(path) => {
+                self.close(false);
+                jobs::zapret(&self.link, path, true);
+            }
+            Act::ChooseZapret(path) => {
+                self.close(false);
+                jobs::zapret(&self.link, path, false);
+            }
             Act::EditFolder(edit) => {
                 let mut draft = match &edit {
                     FolderEdit::Move(_) => TextBox::default(),

@@ -73,6 +73,7 @@ pub enum Tick {
     Guest,
     /// Is the window on the pointer still wanted there?
     Haul,
+    FolderScroll,
     /// Icons of what is being started hop again.
     Hop,
     Switcher,
@@ -648,6 +649,7 @@ impl App {
                 }
             }
             Tick::Haul => self.haul(),
+            Tick::FolderScroll => self.scroll_folder(),
             Tick::Look => {
                 self.look_around();
                 self.after(Tick::Look, 2000);
@@ -1242,6 +1244,15 @@ impl App {
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
+            Msg::Zapret(old, Ok(Some(path))) if old.as_ref() != Some(&path) => {
+                let mut saved = false;
+                self.set(|c| saved = c.bar.save_zapret(old.as_deref(), path));
+                if !saved {
+                    self.say("Zapret", tr("Could not save this shortcut. Check the list for duplicates."));
+                }
+            }
+            Msg::Zapret(_, Ok(_)) => {}
+            Msg::Zapret(_, Err(message)) => self.say("Zapret", message),
             Msg::Picked(p) => self.picked(p),
         }
     }
@@ -1354,6 +1365,7 @@ impl App {
         self.shown = Shown { window, shift, ..Shown::default() };
         (self.hover, self.pointer, self.focus, self.switch_cursor) = (None, None, None, None);
         self.grab = crate::input::Grab::None;
+        self.st.folder_drag = None;
         self.gfx.recover();
         let built = self.build().is_ok();
         if let Some(w) = self.shown.window.as_mut().filter(|w| !self.screens.iter().any(|s| s.m.id == w.monitor)) {
@@ -1844,6 +1856,7 @@ impl App {
                 }
                 self.st.files_found = 0;
                 self.st.start_folder = None;
+                self.st.folder_drag = None;
                 self.st.folder_edit = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
@@ -1903,6 +1916,10 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        if p.what == What::Start && matches!(self.grab, crate::input::Grab::Folder { .. }) {
+            self.let_go();
+            win::capture(None);
+        }
         if p.what == What::Switcher {
             self.clear_switch();
         }

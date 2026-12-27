@@ -2,11 +2,13 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
+use smooth_core::start::{grouped, Pin};
 use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
 const COLS: usize = 6;
 const TILE: f32 = 92.0;
+const HEADER: f32 = 30.0;
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
@@ -21,37 +23,47 @@ pub fn pinned(st: &State) -> Vec<String> {
         None => st.pins().to_vec(),
     }
 }
-#[derive(Debug, PartialEq)]
-enum Pin {
-    App(String),
-    Folder(String, Vec<String>),
-}
-
-fn grouped(pins: Vec<String>, folders: &std::collections::BTreeMap<String, String>, inside: Option<&str>, picking: bool) -> Vec<Pin> {
-    let mut list = Vec::new();
-    let mut positions = std::collections::HashMap::<&str, usize>::new();
-    for id in pins {
-        let name = folders.get(&id).map(String::as_str);
-        if !picking && name == inside {
-            list.push(Pin::App(id));
-        } else if let Some(name) = name.filter(|_| picking || inside.is_none()) {
-            let pos = *positions.entry(name).or_insert_with(|| {
-                list.push(Pin::Folder(name.into(), Vec::new()));
-                list.len() - 1
-            });
-            if let Pin::Folder(_, ids) = &mut list[pos] {
-                ids.push(id);
-            }
-        }
-    }
-    list
-}
-
 fn tiles(st: &State) -> Vec<Pin> {
     if matches!(st.folder_edit, Some(FolderEdit::Rename(_))) {
         return vec![];
     }
-    grouped(pinned(st), &st.cfg.bar.start_folders, st.start_folder.as_deref(), st.folder_edit.is_some())
+    let mut pins = grouped(pinned(st), &st.cfg.bar.start_folders, st.start_folder.as_deref(), st.folder_edit.is_some());
+    if let Some((name, to)) = &st.folder_drag {
+        if let Some(from) = pins.iter().position(|p| matches!(p, Pin::Folder(n, _) if n == name)) {
+            smooth_core::layout::move_item(&mut pins, from, *to);
+        }
+    }
+    pins
+}
+
+/// Only the pinned grid is a drop target. The last row may have empty cells.
+pub fn folder_slots(st: &State) -> usize {
+    if root(st) && !searching(st) {
+        tiles(st).len()
+    } else {
+        0
+    }
+}
+
+/// Only scroll as far as the pinned grid. Recent files and All apps are not destinations.
+pub fn edge_scroll(count: usize, height: f32, y: f32, offset: f32) -> f32 {
+    let remaining = HEADER + count.div_ceil(COLS) as f32 * TILE - height - offset;
+    if y < 22.0 && offset > 0.0 {
+        -offset.min(TILE / 2.0)
+    } else if y > height - 22.0 && remaining > 0.5 {
+        remaining.min(TILE / 2.0)
+    } else {
+        0.0
+    }
+}
+
+pub fn drop_at(count: usize, width: f32, x: f32, y: f32) -> Option<usize> {
+    if count == 0 || !(0.0..width).contains(&x) || !(HEADER..HEADER + count.div_ceil(COLS) as f32 * TILE).contains(&y) {
+        return None;
+    }
+    let row = ((y - HEADER) / TILE) as usize;
+    let col = (x / width * COLS as f32) as usize;
+    Some((row * COLS + col).min(count - 1))
 }
 
 fn root(st: &State) -> bool {
@@ -81,7 +93,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let recent = recent(st).div_ceil(2) as f32;
     // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
     let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
-    let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
+    let list = HEADER + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
     (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
 }
 
@@ -102,7 +114,7 @@ pub fn draw(ui: &mut Ui) {
     }
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
-    let list = 30.0
+    let list = HEADER
         + tiles(st).len().div_ceil(COLS).max(1) as f32 * TILE
         + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
         + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
@@ -129,7 +141,28 @@ pub fn draw(ui: &mut Ui) {
     let label = tr("Smooth settings");
     super::welcome::mark(ui, settings.center(16.0, 16.0));
     ui.spot(settings, label, 18.0, Act::Open(What::Settings(Page::General))).tip = Some(label.into());
+
+    let zapret = foot.cut_right(40.0).center(36.0, 36.0);
+    let files = &st.cfg.bar.zapret_files;
+    let tip = match files.as_slice() {
+        [] => tr("Choose and run a Zapret .bat file").to_string(),
+        [path] => tr("Zapret · {} · Right-click to change").replace("{}", super::menu::batch_name(path)),
+        _ => tr("Zapret · Choose a file to run · Right-click to manage").to_string(),
+    };
+    ui.p.icon(g::BOLT, zapret, 17.0, c.accent);
+    let s = ui.spot(zapret, "Zapret", 18.0, zapret_action(files));
+    s.alt = Act::Open(What::Menu(Menu::Zapret));
+    s.detail = tip.clone();
+    s.tip = Some(tip);
 }
+fn zapret_action(files: &[String]) -> Act {
+    match files {
+        [] => Act::RunZapret(None),
+        [only] => Act::RunZapret(Some(only.clone())),
+        _ => Act::Open(What::Menu(Menu::ZapretRun)),
+    }
+}
+
 fn recent(st: &State) -> usize {
     if root(st) && st.cfg.search.recent {
         st.recent.len().min(6)
@@ -152,7 +185,12 @@ fn folder_tile(ui: &mut Ui, r: Rect, name: &str, ids: &[String]) {
     if ui.st.folder_edit.is_some() {
         ui.spot(q, name, 16.0, Act::PickFolder(name.into())).tip = Some(name.into());
     } else {
+        if ui.st.folder_drag.as_ref().is_some_and(|(n, _)| n == name) {
+            ui.p.fill(q, 16.0, ui.c.accent.alpha(0.14));
+            ui.p.stroke(q, 16.0, 1.5, ui.c.accent);
+        }
         let s = ui.spot(q, name, 16.0, Act::StartFolder(Some(name.into())));
+        s.drag = Some(name.into());
         s.alt = Act::Open(What::Menu(Menu::StartFolder(name.into())));
         s.tip = Some(name.into());
     }
@@ -171,7 +209,7 @@ pub fn body(ui: &mut Ui) {
     }
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
-    let mut header = a.cut_top(30.0).inset(6.0, 0.0);
+    let mut header = a.cut_top(HEADER).inset(6.0, 0.0);
     let title = match &st.folder_edit {
         Some(FolderEdit::Move(_)) => tr("Enter a new name or choose a folder"),
         Some(FolderEdit::Rename(_)) => tr("Rename"),
@@ -309,15 +347,34 @@ fn results(ui: &mut Ui, mut a: Rect) {
 }
 
 #[cfg(test)]
-mod folder_tests {
+mod tests {
     use super::*;
     #[test]
-    fn folders_keep_pin_order_and_ignore_stale_entries() {
-        let pins = || ["a", "b", "c"].map(String::from).to_vec();
-        let folders = ["a", "c", "missing"].map(|id| (id.to_string(), "Игры".to_string())).into();
-        let folder = || Pin::Folder("Игры".into(), vec!["a".into(), "c".into()]);
-        assert_eq!(grouped(pins(), &folders, None, false), vec![folder(), Pin::App("b".into())]);
-        assert_eq!(grouped(pins(), &folders, Some("Игры"), false), vec![Pin::App("a".into()), Pin::App("c".into())]);
-        assert_eq!(grouped(pins(), &folders, None, true), vec![folder()]);
+    fn drop_handles_rows_and_rejects_header_recent_files_and_edges() {
+        assert_eq!(drop_at(8, 600.0, 1.0, HEADER), Some(0));
+        assert_eq!(drop_at(8, 600.0, 590.0, HEADER + 10.0), Some(5));
+        assert_eq!(drop_at(8, 600.0, 10.0, HEADER + TILE), Some(6));
+        assert_eq!(drop_at(8, 600.0, 590.0, HEADER + TILE), Some(7));
+        assert_eq!(drop_at(8, 600.0, 20.0, HEADER + 2.0 * TILE), None);
+        assert_eq!(drop_at(8, 600.0, 20.0, 1.0), None);
+        assert_eq!(drop_at(8, 600.0, 600.0, HEADER), None);
+        assert_eq!(drop_at(0, 600.0, 1.0, HEADER), None);
+    }
+
+    #[test]
+    fn scrolling_stops_at_first_and_last_pinned_rows() {
+        let h = HEADER + 2.0 * TILE;
+        assert_eq!(edge_scroll(13, h, h - 2.0, 0.0), TILE / 2.0);
+        assert_eq!(edge_scroll(13, h, h - 2.0, TILE), 0.0);
+        assert_eq!(edge_scroll(13, h, 5.0, TILE), -TILE / 2.0);
+        assert_eq!(edge_scroll(13, h, 5.0, 0.0), 0.0);
+        assert_eq!(edge_scroll(13, h, h * 0.5, 0.0), 0.0);
+    }
+
+    #[test]
+    fn zapret_only_prompts_for_a_script_when_several_are_saved() {
+        assert!(matches!(zapret_action(&[]), Act::RunZapret(None)));
+        assert!(matches!(zapret_action(&["a.bat".into()]), Act::RunZapret(Some(p)) if p == "a.bat"));
+        assert!(matches!(zapret_action(&["a.bat".into(), "b.bat".into()]), Act::Open(What::Menu(Menu::ZapretRun))));
     }
 }
