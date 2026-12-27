@@ -16,6 +16,10 @@ const LARGEST: u64 = 1 << 50;
 const MOST_WORDS: usize = 8;
 const NO_ID: u64 = 0;
 
+fn is_own_folder(code: u64) -> bool {
+    code & FOLDER != 0 && code != Kind::Link.code()
+}
+
 #[derive(Default, Clone)]
 pub struct Content {
     names: String,
@@ -73,7 +77,7 @@ impl Content {
         self.rows.is_empty()
     }
     pub fn folders(&self) -> impl Iterator<Item = &str> {
-        self.iter().filter(|e| e.is_folder() && e.code != Kind::Link.code()).map(|e| e.name)
+        self.iter().filter(|e| is_own_folder(e.code)).map(|e| e.name)
     }
     fn get(&self, i: usize) -> Option<Entry<'_>> {
         let r = self.rows.get(i)?;
@@ -95,7 +99,7 @@ impl Scan {
     }
     pub fn put(&mut self, folder: u32, ids: &[u64], mut c: Content) -> u32 {
         let first = self.ids.len() as u32;
-        let folders = c.rows.iter_mut().filter(|r| r.size & FOLDER != 0 && r.size != Kind::Link.code());
+        let folders = c.rows.iter_mut().filter(|r| is_own_folder(r.size));
         for (next, r) in (first..).zip(folders) {
             r.size = FOLDER | next as u64;
         }
@@ -312,7 +316,7 @@ impl Drive for Volume {
         self.places.folders + self.fresh.len()
     }
     fn id(&self, folder: u32) -> u64 {
-        match self.fresh.get((folder as usize).wrapping_sub(self.places.folders)) {
+        match self.added(folder) {
             Some(f) => f.id,
             None => self.base().big(self.places.ids, folder as usize),
         }
@@ -382,7 +386,7 @@ impl Volume {
         if let Some(m) = self.moved.get(&folder) {
             return m.0;
         }
-        match self.fresh.get((folder as usize).wrapping_sub(self.places.folders)) {
+        match self.added(folder) {
             Some(f) => f.parent,
             None => self.base().parent(folder as usize),
         }
@@ -391,7 +395,7 @@ impl Volume {
         if let Some(m) = self.moved.get(&folder) {
             return &m.1;
         }
-        match self.fresh.get((folder as usize).wrapping_sub(self.places.folders)) {
+        match self.added(folder) {
             Some(f) => &f.name,
             None if folder == ROOT => "",
             None => {
@@ -399,6 +403,9 @@ impl Volume {
                 b.entry(b.small(b.p.own, folder as usize) as usize).name
             }
         }
+    }
+    fn added(&self, folder: u32) -> Option<&Fresh> {
+        self.fresh.get((folder as usize).wrapping_sub(self.places.folders))
     }
     fn manner(&self, folder: u32) -> u8 {
         let above = self.state.get(self.parent(folder) as usize).map_or(0, |s| s & (QUIET | HIDDEN | SHIPPED));
@@ -473,7 +480,7 @@ impl Volume {
             let r = c.rows[i];
             let name = &c.names[from..r.end as usize];
             from = r.end as usize;
-            if r.size & FOLDER == 0 || r.size == Kind::Link.code() {
+            if !is_own_folder(r.size) {
                 continue;
             }
             let Some(id) = ids.next() else { break };
@@ -528,8 +535,8 @@ impl Volume {
         }
         let mut seen = vec![false; self.folders()];
         seen[ROOT as usize] = true;
+        let mut open = vec![];
         for f in 0..self.folders() as u32 {
-            let mut open = vec![];
             let mut at = f;
             while !seen[at as usize] {
                 seen[at as usize] = true;
@@ -539,7 +546,7 @@ impl Volume {
                     break;
                 }
             }
-            for f in open.into_iter().rev() {
+            for f in open.drain(..).rev() {
                 let dead = self.state[f as usize] & GONE != 0 || self.state.get(self.parent(f) as usize).is_none_or(|s| s & DEAD != 0);
                 let kept = self.state[f as usize] & (REPLACED | GONE);
                 self.state[f as usize] = kept | self.manner(f) | if dead { DEAD } else { 0 };
@@ -812,7 +819,7 @@ impl Volume {
                 Some(l) => l.get(h.entry as usize)?,
                 None => b.entry(h.entry as usize),
             };
-            let path = format!("{}\\{}", self.path(h.folder).trim_end_matches('\\'), e.name);
+            let path = crate::storage::join(&self.path(h.folder), e.name);
             Some(Found { name: e.name.into(), path, folder: e.is_folder(), size: if e.is_folder() { 0 } else { e.code }, time: e.time, score: h.score })
         });
         (found.collect(), best.count)
@@ -901,8 +908,9 @@ impl Volume {
         let n = self.folders();
         let mut known = vec![None; n];
         known[ROOT as usize] = Some(false);
+        let mut open = vec![];
         for f in 0..n as u32 {
-            let (mut open, mut at) = (vec![], f);
+            let mut at = f;
             let yes = loop {
                 match known.get(at as usize) {
                     Some(None) if open.len() < DEEPEST => {
@@ -918,7 +926,7 @@ impl Volume {
                     _ => break false,
                 }
             };
-            for f in open {
+            for f in open.drain(..) {
                 known[f as usize] = Some(yes);
             }
         }

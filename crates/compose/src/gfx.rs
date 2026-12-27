@@ -1,5 +1,5 @@
 //! Devices shared by the whole process, and surfaces to paint on.
-use crate::effect::{Effect, MIXED};
+use crate::effect::{source, Effect, MIXED};
 use crate::painter::{Painter, Shared};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_void;
@@ -8,7 +8,6 @@ use std::time::Duration;
 use windows::core::*;
 use windows::Foundation::Size;
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
-use windows::Graphics::Effects::IGraphicsEffectSource;
 use windows::Graphics::SizeInt32;
 use windows::Win32::Foundation::{E_FAIL, HMODULE, POINT};
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -51,6 +50,7 @@ pub struct Gfx {
     /// Bumped when the graphics device is replaced; every surface must be painted again.
     generation: Cell<u64>,
     mixer: OnceCell<CompositionEffectFactory>,
+    cutter: OnceCell<CompositionEffectFactory>,
 }
 
 /// Painting happens on the processor: a page is a few milliseconds of work, once, and every
@@ -88,6 +88,7 @@ impl Gfx {
                 surfaces,
                 generation: Cell::new(1),
                 mixer: OnceCell::new(),
+                cutter: OnceCell::new(),
             }))
         }
     }
@@ -169,9 +170,14 @@ impl Gfx {
             Ok(out)
         }
     }
+    pub(crate) fn cutter(&self, from: &HSTRING, what: &HSTRING) -> Result<&CompositionEffectFactory> {
+        if self.cutter.get().is_none() {
+            let _ = self.cutter.set(self.compositor.CreateEffectFactory(&Effect::without(source(from)?, source(what)?))?);
+        }
+        self.cutter.get().ok_or_else(|| E_FAIL.into())
+    }
     fn mixer(&self) -> Result<&CompositionEffectFactory> {
         if self.mixer.get().is_none() {
-            let source = |name: &HSTRING| CompositionEffectSourceParameter::Create(name)?.cast::<IGraphicsEffectSource>();
             let names: windows_collections::IIterable<HSTRING> = vec![MIXED.clone()].into();
             let _ = self.mixer.set(self.compositor.CreateEffectFactoryWithProperties(&Effect::mix(source(FROM)?, source(TO)?), &names)?);
         }
@@ -218,7 +224,7 @@ impl Gfx {
 const FROM: &HSTRING = h!("from");
 const TO: &HSTRING = h!("to");
 
-fn lay(b: &CompositionSurfaceBrush) -> Result<()> {
+pub(crate) fn lay(b: &CompositionSurfaceBrush) -> Result<()> {
     b.SetStretch(CompositionStretch::None)?;
     b.SetHorizontalAlignmentRatio(0.0)?;
     b.SetVerticalAlignmentRatio(0.0)

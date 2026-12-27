@@ -19,6 +19,9 @@ use windows::Graphics::Effects::IGraphicsEffectSource;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
 
+mod liquid;
+use liquid::*;
+
 pub fn ui_color(c: Color) -> windows::UI::Color {
     let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     windows::UI::Color { A: q(c.a), R: q(c.r), G: q(c.g), B: q(c.b) }
@@ -63,19 +66,6 @@ pub struct GlassStyle {
     pub fade: Duration,
 }
 
-const THICK: Spring = Spring::new(9.0, 0.72);
-const SPREADING: [f32; 5] = [1.3, 1.0, 1.3, 0.95, 0.8];
-const GATHERING: [f32; 5] = [0.95, 1.25, 0.95, 1.25, 1.0];
-const POURED: f32 = 0.85;
-const PRESSED: f32 = 0.55;
-const BULGE: (f32, f32) = (0.2, 80.0);
-const FAR: f32 = 30.0;
-const DROP: (f32, f32, f32) = (0.3, 26.0, 110.0);
-const FLEX: (f32, f32, f32) = (30.0, 0.03, 0.07);
-const FULL: f32 = 160.0;
-const LIMBER: (f32, f32) = (0.62, 0.7);
-const SQUASH: f32 = 0.04;
-
 pub(crate) const LIGHT: [(f32, f32); 5] = [(0.0, 1.0), (0.24, 0.42), (0.5, 0.20), (0.76, 0.34), (1.0, 0.80)];
 
 fn rounded(c: &Compositor, expr: impl Fn(&HSTRING) -> Result<ExpressionAnimation>, (x, y): (&str, &str), inset: f32) -> Result<RectangleClip> {
@@ -109,12 +99,6 @@ impl GlassStyle {
     }
 }
 
-fn stretch([w, h]: [f32; 2], to: (f32, f32), unit: f32) -> f32 {
-    let long = [to.0, to.1, to.0 - w, to.1 - h].into_iter().fold(1.0, f32::max);
-    let most = if h.abs() > w.abs() { -h } else { w };
-    (FLEX.0 * unit / long).clamp(FLEX.1, FLEX.2) * (most / (FULL * unit)).clamp(-1.0, 1.0)
-}
-
 fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
     let half = n as f32 / 2.0;
     let edge = half - reach;
@@ -140,13 +124,6 @@ fn shadow_pixels(n: u32, reach: f32, corner: f32, strength: f32) -> Vec<u8> {
 pub struct Shape {
     pub rect: Rect,
     pub radius: f32,
-}
-
-fn free(v: &ContainerVisual) -> Result<()> {
-    match v.Parent() {
-        Ok(parent) => parent.Children()?.Remove(v),
-        Err(_) => Ok(()),
-    }
 }
 
 #[derive(Clone)]
@@ -284,42 +261,6 @@ impl Glass {
         self.frost.replace(Some(v));
         Ok(())
     }
-    pub fn reach(&self, above: f32) {
-        self.tall.set(above);
-    }
-    fn part(&self, scene: Option<&Scene>, dark: bool) -> Result<()> {
-        let (below, above) = (self.backdrop.Parent()?.Children()?, self.root.Children()?);
-        let inks = scene.and_then(|s| Some((s, s.inks()?)));
-        let old = self.inks.take();
-        if old.is_empty() && inks.is_none() {
-            return Ok(());
-        }
-        for pane in [&self.own, &self.other] {
-            free(&pane.content)?;
-            free(&pane.above)?;
-        }
-        for ink in &old {
-            free(&ink.bright.cast()?)?;
-            free(&ink.dark.cast()?)?;
-        }
-        let Some(inks) = inks else {
-            below.InsertAtTop(&self.own.content)?;
-            return above.InsertAtTop(&self.own.above);
-        };
-        let tall = self.tall.get();
-        let sheets = [(&below, 0.0, &self.own.content, &self.other.content), (&above, tall, &self.own.above, &self.other.above)];
-        for (kids, more, own, other) in sheets {
-            if tall == 0.0 && own == &self.own.above {
-                return kids.InsertAtTop(own);
-            }
-            let ink = Ink::new(&self.gfx.compositor, inks, more, if dark { [other, own] } else { [own, other] }, |e| self.expr(e))?;
-            let (own, other) = if dark { (&ink.dark, &ink.bright) } else { (&ink.bright, &ink.dark) };
-            kids.InsertAtTop(other)?;
-            kids.InsertAtTop(own)?;
-            self.inks.borrow_mut().push(ink);
-        }
-        Ok(())
-    }
     /// A formula in which `g` is the shape.
     fn expr(&self, e: &HSTRING) -> Result<ExpressionAnimation> {
         let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(e)?;
@@ -420,16 +361,6 @@ impl Glass {
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
-    fn light(&self, col: Color, stops: &[(f32, f32)], slant: f32) -> Result<CompositionLinearGradientBrush> {
-        let c = &self.gfx.compositor;
-        let b = c.CreateLinearGradientBrush()?;
-        b.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        b.SetEndPoint(Vector2 { X: slant, Y: 1.0 })?;
-        for (at, k) in stops {
-            b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(*at, ui_color(col.alpha(col.a * k)))?)?;
-        }
-        Ok(b)
-    }
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
         self.rim.SetSize(s)?;
@@ -448,29 +379,6 @@ impl Glass {
     pub fn top(&self, v: &ContainerVisual, w: f32, h: f32) -> Result<()> {
         v.SetSize(Vector2 { X: w, Y: h })?;
         v.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)
-    }
-
-    fn clear(&self) -> Result<()> {
-        match self.before.take() {
-            Some((old, _)) => self.backdrop.Parent()?.Children()?.Remove(&old.visual),
-            None => Ok(()),
-        }
-    }
-    fn swell(&self, by: f32) -> Result<()> {
-        launch(&self.props, h!("k"), &mut self.thick.borrow_mut(), 1.0, THICK, THICK.kick(by), Instant::now())
-    }
-    fn bend(&self, by: f32, on: Spring) -> Result<()> {
-        let (now, mut flex) = (Instant::now(), self.flex.borrow_mut());
-        let s = Spring::new(on.omega, if on.zeta < 1.0 { LIMBER.0 } else { LIMBER.1 });
-        let push = s.kick(by * self.limber.get()) - flex.at(now).1;
-        launch(&self.props, h!("f"), &mut flex, 0.0, s, push, now)
-    }
-    fn drop_at(&self, (x, y): (f32, f32)) -> Shape {
-        let (r, u) = (self.target().rect, self.unit.get());
-        let side = |all: f32| (all * DROP.0).clamp(DROP.1 * u, DROP.2 * u).min(all);
-        let (w, h) = (side(r.w), side(r.h));
-        let near = |at: f32, from: f32, all: f32, own: f32| (at - own / 2.0).clamp(from, from + all - own);
-        Shape { rect: rect(near(x, r.x, r.w, w), near(y, r.y, r.h, h), w, h), radius: w.min(h) / 2.0 }
     }
 
     fn numbers(&self, s: Shape) -> [f32; 5] {
@@ -541,6 +449,10 @@ impl Glass {
         let [px, py, w, h, r] = [0, 1, 2, 3, 4].map(|i| v[i].target());
         let (ax, ay) = self.anchor.get();
         Shape { rect: rect(px - w * ax, py - h * ay, w, h), radius: r }
+    }
+    /// How long until nothing of it is more than a pixel from where it belongs.
+    pub fn left(&self, now: Instant) -> Duration {
+        self.values.borrow().iter().map(|v| v.left(now, 1.0)).max().unwrap_or_default()
     }
     pub fn settled(&self, now: Instant) -> bool {
         self.values.borrow().iter().all(|v| v.settled(now))
@@ -654,24 +566,6 @@ pub fn drive(c: &Compositor, props: &CompositionPropertySet, name: &HSTRING, a: 
         }
     }
 }
-fn launch(props: &CompositionPropertySet, name: &HSTRING, a: &mut Animated, target: f32, s: Spring, push: f32, now: Instant) -> Result<()> {
-    let from = a.value(now);
-    a.go(now, target, Some(s));
-    let v = a.push(push);
-    if a.settled(now) {
-        return Ok(());
-    }
-    spin(&props.Compositor()?, props, name, s, (from, v, target))
-}
-fn spin(c: &Compositor, props: &CompositionPropertySet, name: &HSTRING, s: Spring, (from, v, target): (f32, f32, f32)) -> Result<()> {
-    let x = c.CreateSpringScalarAnimation()?;
-    x.SetDampingRatio(s.zeta)?;
-    x.SetPeriod(span(s.period()))?;
-    x.SetInitialValue(&single(from)?)?;
-    x.SetInitialVelocity(v)?;
-    x.SetFinalValue(&single(target)?)?;
-    props.StartAnimation(name, &x)
-}
 
 pub fn fade(v: &impl Interface, from: Option<f32>, to: f32, time: Duration, delay: Duration) -> Result<()> {
     let v: Visual = v.cast()?;
@@ -752,142 +646,4 @@ pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use smooth_motion::{Motion, Speed, Style};
-    use windows::System::DispatcherQueueController;
-
-    const SMALL: (f32, f32) = (180.0, 48.0);
-    const WIDE: (f32, f32) = (330.0, 48.0);
-    const PANEL: (f32, f32) = (520.0, 815.0);
-    const LONG: u64 = 3000;
-
-    fn stage() -> (DispatcherQueueController, Rc<Gfx>) {
-        use windows::Win32::System::WinRT::*;
-        let options = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
-        let queue = unsafe { CreateDispatcherQueueController(options) }.unwrap();
-        (queue, Gfx::new().unwrap())
-    }
-    fn motions() -> impl Iterator<Item = Motion> {
-        [Style::Springy, Style::Calm].into_iter().flat_map(|style| [Speed::Relaxed, Speed::Normal, Speed::Snappy].map(|speed| Motion { style, speed, reduced: false }))
-    }
-    fn sized((w, h): (f32, f32)) -> Shape {
-        Shape { rect: rect(960.0 - w / 2.0, 1070.0 - h, w, h), radius: (h / 2.0).min(28.0) }
-    }
-    fn island(gfx: &Rc<Gfx>, size: (f32, f32)) -> Glass {
-        let g = Glass::new(gfx, (1920.0, 1080.0)).unwrap();
-        g.unit.set(1.0);
-        g.set_anchor(0.5, 1.0).unwrap();
-        g.move_to(sized(size), None).unwrap();
-        g
-    }
-    fn over_time<T>(from: Instant, f: impl Fn(Instant) -> T) -> Vec<T> {
-        (0..LONG).map(|ms| f(from + Duration::from_millis(ms))).collect()
-    }
-
-    #[test]
-    fn an_island_that_stays_one_only_glides() {
-        let (_queue, gfx) = stage();
-        for m in motions() {
-            let g = island(&gfx, SMALL);
-            for (from, to) in [(SMALL, WIDE), (WIDE, SMALL)] {
-                g.move_to(sized(from), None).unwrap();
-                g.glide_to(sized(to), m.glide()).unwrap();
-                let start = Instant::now();
-                let widths = over_time(start, |t| g.shape(t).rect.w);
-                let (low, high) = (from.0.min(to.0), from.0.max(to.0));
-                assert!(widths.iter().all(|w| (low - 0.01..=high + 0.01).contains(w)), "{m:?}");
-                assert!(widths.windows(2).all(|w| (w[1] - w[0]) * (to.0 - from.0) >= -0.01), "{m:?}");
-                assert_eq!(*widths.last().unwrap(), to.0);
-                assert!(over_time(start, |t| (g.flex.borrow().value(t), g.thick.borrow().value(t))).iter().all(|v| *v == (0.0, 1.0)));
-                assert!(over_time(start, |t| g.shape(t).radius).iter().all(|r| *r == sized(to).radius));
-            }
-        }
-    }
-    #[test]
-    fn neighbours_keep_their_distance_even_when_interrupted() {
-        let (_queue, gfx) = stage();
-        const GAP: f32 = 8.0;
-        let beside = |size: (f32, f32)| {
-            let s = sized(size);
-            Shape { rect: rect(s.rect.right() + GAP, s.rect.y, SMALL.0, s.rect.h), radius: s.radius }
-        };
-        for m in motions() {
-            let (a, b) = (island(&gfx, SMALL), island(&gfx, SMALL));
-            b.move_to(beside(SMALL), None).unwrap();
-            let mut now = Instant::now();
-            for size in [WIDE, SMALL, (200.0, 48.0)] {
-                a.glide_from(now, sized(size), m.glide()).unwrap();
-                b.glide_from(now, beside(size), m.glide()).unwrap();
-                let gaps = over_time(now, |t| b.shape(t).rect.x - a.shape(t).rect.right());
-                assert!(gaps.iter().all(|g| (g - GAP).abs() < 0.01), "{m:?}");
-                now += Duration::from_millis(40);
-            }
-        }
-    }
-    #[test]
-    fn a_panel_stretches_and_swings_back_once() {
-        let (_queue, gfx) = stage();
-        for m in motions() {
-            let g = island(&gfx, SMALL);
-            g.move_to(sized(PANEL), m.panel()).unwrap();
-            let start = Instant::now();
-            let flex = over_time(start, |t| g.flex.borrow().value(t));
-            let first = flex.iter().copied().fold(0.0, f32::min);
-            let second = flex.iter().copied().fold(0.0, f32::max);
-            let (pixels, share) = (-first * PANEL.1, second / -first);
-            assert!((FLEX.0 * 0.8..=FLEX.0 + 0.5).contains(&pixels), "{m:?}: {pixels}");
-            assert!(share < if m.style == Style::Calm { 0.06 } else { 0.1 }, "{m:?}: {share}");
-            let tallest = over_time(start, |t| g.shape(t).rect.h).into_iter().fold(0.0, f32::max);
-            let over = (tallest - PANEL.1) / PANEL.1;
-            println!("{m:?}: stretch {pixels:.1} px, back {:.1} px ({share:.3}), size over by {over:.4}", second * PANEL.1);
-            assert!(over < if m.style == Style::Calm { 0.01 } else { 0.03 }, "{over}");
-        }
-    }
-    #[test]
-    fn it_stretches_the_way_it_grows() {
-        let tall = stretch([0.0, 700.0], (520.0, 815.0), 1.0);
-        let wide = stretch([300.0, 0.0], (520.0, 48.0), 1.0);
-        assert!(tall < 0.0 && wide > 0.0);
-        assert!(stretch([0.0, -700.0], (520.0, 115.0), 1.0) > 0.0 && stretch([-300.0, 0.0], (220.0, 48.0), 1.0) < 0.0);
-        assert!(stretch([40.0, 0.0], (520.0, 48.0), 1.0) < wide / 2.0);
-        assert!((stretch([0.0, 1400.0], (1040.0, 1630.0), 2.0) - tall).abs() < 1e-4);
-        assert!(tall.abs() * 815.0 <= FLEX.0 + 0.01);
-    }
-    #[test]
-    fn every_kind_of_glass_can_be_made() {
-        let (_queue, gfx) = stage();
-        for dark in [true, false] {
-            let p = Palette::liquid(dark, smooth_shapes::color::rgb(0x0091ff), 0.5);
-            let picture = gfx.layer().unwrap();
-            picture.paint(64.0, 36.0, 1.0, |_| {}).unwrap();
-            let wall: CompositionBrush = picture.brush().cast().unwrap();
-            for wall in [Some(&wall), None] {
-                let desktop = crate::desktop::Desktop::new(&gfx, 0, (1920.0, 1080.0), wall, p.solid, p.haze).unwrap();
-                let mut style = GlassStyle::new(&gfx, Backdrop::Desktop(desktop.scene()), 1.5, 0.5).unwrap();
-                style.liquid = Some(1.5);
-                for all in [0.0, 1.0, 2.0] {
-                    style.amount = Amount { blur: all, bend: all, fringe: all, flex: all };
-                    let glass = Glass::new(&gfx, (1920.0, 1080.0)).unwrap();
-                    glass.style(&style, &p).unwrap();
-                    glass.press(true, Some(Spring::new(10.0, 0.6))).unwrap();
-                    assert_eq!(glass.flex.borrow().settled(Instant::now()), all == 0.0);
-                }
-            }
-            for scale in [1.0, 1.5] {
-                let sky = |moon| crate::Sky { moon, rays: !moon, stars: moon };
-                let sun = crate::Orb::new(&gfx, (20.0, 20.0), scale, p.text, sky(dark), None).unwrap();
-                sun.go(sky(!dark), Some(Spring::new(10.0, 0.6))).unwrap();
-                let after = crate::Orb::new(&gfx, (20.0, 20.0), scale, p.text, sky(!dark), Some(sun.turn())).unwrap();
-                after.go(sky(!dark), None).unwrap();
-                assert!(after.turn().iter().all(|a| a.settled(Instant::now())));
-            }
-            for backdrop in [Backdrop::Live, Backdrop::Solid, Backdrop::Wallpaper(wall)] {
-                let style = GlassStyle::new(&gfx, backdrop, 1.5, 0.5).unwrap();
-                let glass = Glass::new(&gfx, (1920.0, 1080.0)).unwrap();
-                glass.over().unwrap();
-                glass.style(&style, &p).unwrap();
-            }
-        }
-    }
-}
+mod tests;

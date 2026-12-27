@@ -5,10 +5,11 @@ use windows::Foundation::{IPropertyValue, PropertyValue};
 use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl};
 use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED, D2D1_COMPOSITE_MODE_DESTINATION_IN, D2D1_COMPOSITE_MODE_DESTINATION_OUT, D2D1_COMPOSITE_MODE_PLUS, D2D1_COMPOSITE_MODE_SOURCE_OVER,
+    D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED, D2D1_COMPOSITE_MODE, D2D1_COMPOSITE_MODE_DESTINATION_IN, D2D1_COMPOSITE_MODE_DESTINATION_OUT, D2D1_COMPOSITE_MODE_PLUS, D2D1_COMPOSITE_MODE_SOURCE_OVER,
 };
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::System::WinRT::Graphics::Direct2D::*;
+use windows::UI::Composition::CompositionEffectSourceParameter;
 
 const NAME: &str = "fx";
 const WEIGHT: &str = "Weight";
@@ -65,20 +66,23 @@ impl Effect {
         m[15] = 1.0 / shares;
         Effect::matrix(source, m, false)
     }
+    fn composite(mode: D2D1_COMPOSITE_MODE, sources: Vec<IGraphicsEffectSource>) -> IGraphicsEffect {
+        Effect { id: CLSID_D2D1Composite, values: vec![Value::U32(mode.0 as u32)], sources }.into()
+    }
     pub fn sum(sources: Vec<IGraphicsEffectSource>) -> IGraphicsEffect {
-        Effect { id: CLSID_D2D1Composite, values: vec![Value::U32(D2D1_COMPOSITE_MODE_PLUS.0 as u32)], sources }.into()
+        Effect::composite(D2D1_COMPOSITE_MODE_PLUS, sources)
     }
     pub fn over(below: IGraphicsEffectSource, above: IGraphicsEffectSource) -> IGraphicsEffect {
-        Effect { id: CLSID_D2D1Composite, values: vec![Value::U32(D2D1_COMPOSITE_MODE_SOURCE_OVER.0 as u32)], sources: vec![below, above] }.into()
+        Effect::composite(D2D1_COMPOSITE_MODE_SOURCE_OVER, vec![below, above])
     }
     pub fn fill(colour: [f32; 4]) -> IGraphicsEffect {
         Effect { id: CLSID_D2D1Flood, values: vec![Value::Many(colour.to_vec())], sources: vec![] }.into()
     }
     pub fn without(from: IGraphicsEffectSource, what: IGraphicsEffectSource) -> IGraphicsEffect {
-        Effect { id: CLSID_D2D1Composite, values: vec![Value::U32(D2D1_COMPOSITE_MODE_DESTINATION_OUT.0 as u32)], sources: vec![from, what] }.into()
+        Effect::composite(D2D1_COMPOSITE_MODE_DESTINATION_OUT, vec![from, what])
     }
     pub fn within(what: IGraphicsEffectSource, mask: IGraphicsEffectSource) -> IGraphicsEffect {
-        Effect { id: CLSID_D2D1Composite, values: vec![Value::U32(D2D1_COMPOSITE_MODE_DESTINATION_IN.0 as u32)], sources: vec![what, mask] }.into()
+        Effect::composite(D2D1_COMPOSITE_MODE_DESTINATION_IN, vec![what, mask])
     }
     pub fn brighter(source: IGraphicsEffectSource, than: f32, steep: f32) -> IGraphicsEffect {
         let mut m = vec![0.0; 20];
@@ -136,13 +140,16 @@ impl IGraphicsEffectD2D1Interop_Impl for Effect_Impl {
     }
 }
 
+pub(crate) fn source(name: &HSTRING) -> Result<IGraphicsEffectSource> {
+    CompositionEffectSourceParameter::Create(name)?.cast()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::UI::Composition::CompositionEffectSourceParameter;
     #[test]
     fn a_chain_has_no_name_twice() {
-        let source = || CompositionEffectSourceParameter::Create(h!("s")).unwrap().cast::<IGraphicsEffectSource>().unwrap();
+        let source = || source(h!("s")).unwrap();
         let soft = Effect::blur(source(), 2.0);
         let rich = Effect::saturation(soft.cast().unwrap(), 1.5);
         let toned = Effect::tone(rich.cast().unwrap(), (1.0, 1.0, 0.0));

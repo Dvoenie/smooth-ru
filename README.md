@@ -3,8 +3,9 @@
 
 [**Скачать smooth.exe для Windows 11 x64**](https://github.com/Dvoenie/smooth-ru/releases/latest/download/smooth.exe) · [Все версии](https://github.com/Dvoenie/smooth-ru/releases)
 
-Smooth RU основан на [basarersek/smooth v0.5.13](https://github.com/basarersek/smooth/tree/v0.5.13) и сохраняет возможности обычной версии Smooth. История основной ветки и лицензия GPL-3.0 сохранены.
+Smooth RU основан на [basarersek/smooth v0.6.1](https://github.com/basarersek/smooth/tree/v0.6.1) и сохраняет возможности обычной версии Smooth. История основной ветки и лицензия GPL-3.0 сохранены.
 
+- **Новое в 0.6.2.** Заряд беспроводных устройств, закрепление значков трея, плавающие панели, фильтр окон по монитору, управление плеером в миниатюрах и настройка длительности уведомлений. [Все изменения](CHANGELOG.md#062).
 - **Язык.** На русской Windows интерфейс включается автоматически. Вручную выберите Settings → General → Language → Русский.
 - **Папки.** В «Пуске» нажмите правой кнопкой на приложение и выберите «Переместить в папку…». Введите имя и нажмите Enter или выберите готовую папку. Через меню папки можно переименовать её или разгруппировать приложения.
 - **Предпросмотр.** Наведите мышь на приложение на панели задач или в трее. Если Smooth может сопоставить значок с окнами, появятся миниатюры. Для переключения нажмите на окно, для перелистывания используйте колёсико или стрелки. Вкладки внутри окна браузера не перечисляются.
@@ -21,6 +22,7 @@ original text follows [further down](#the-original-smooth).
 
 | Addition | Where to find it |
 |---|---|
+| [Charge of wireless devices](#charge-of-wireless-devices) | quick settings, or an island you switch on under *Settings → Bar* |
 | [Instant file search](#instant-file-search) | Start, just type. *Settings → Start and search → Find files* |
 | [Storage map](#storage-map) | type `storage` in Start, or *Free up space* in the disk widget |
 | [Mute for one app](#mute-for-one-app) | quick settings, *Sound* |
@@ -41,11 +43,22 @@ original text follows [further down](#the-original-smooth).
 | [More to adjust](#more-to-adjust) | *Settings → Appearance*, and the end of every settings page |
 | [Smaller changes](#smaller-changes) | always on |
 
-It also has the fixes that the original received after version 0.4.1.
+It also has [everything the original added](#new-from-the-original) up to its version 0.6.0.
 
 **[Download smooth.exe](https://github.com/Dvoenie/smooth-ru/releases/latest)**, or see [how to build it](#building-this-fork).
 
 The pictures below are drawn by the program itself with made up data.
+
+### Charge of wireless devices
+
+Smooth shows how full your headphones, gamepads, mice and keyboards are, whatever their brand, without the program of the maker.
+It says so once when one of them runs low.
+
+![The charge of made up headphones, a gamepad, a mouse and keyboards, in dark and in light](docs/images/fork-charge.webp)
+
+- It knows devices of many brands, and all those that report their charge to Windows.
+- It only asks, and only devices it knows. It never changes anything on them.
+- A few devices do not tell their level. The AJAZZ AK820 Pro tells it only over Bluetooth, not over its receiver.
 
 ### Instant file search
 
@@ -303,6 +316,30 @@ calendars and accounts stay, and *Undo* brings the old settings back until you c
 
 ![The new logo](docs/images/fork-logo.svg)
 
+### New from the original
+
+These were made by the original project and its contributors, and are part of this version too.
+
+Sixteen languages. Additions of this fork still show in English in the new ones.
+
+![The list of languages, and the home panel in Turkish and in German](docs/images/fork-languages.webp)
+
+Icons of programs in the background can be pinned to the bar.
+
+![The list of icons to show on the bar, in dark and in light](docs/images/fork-pins.webp)
+
+The volume of each app is one click away in quick settings.
+
+![Quick settings with the volume mixer open, in dark and in light](docs/images/fork-mixer.webp)
+
+The preview of a player has buttons.
+
+![The preview of a player with previous, pause and next, in dark and in light](docs/images/fork-preview.webp)
+
+More options for the bar, floating panels among them.
+
+![The page Bar in the settings](docs/images/fork-bar-options.webp)
+
 ### Building this fork
 
 1. Get [Rust](https://rustup.rs), version 1.90 or newer, and the Visual Studio C++ build tools.
@@ -323,8 +360,8 @@ The text from here on is by the original project. Where it differs from the part
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.4, early.** It runs, and it is careful with your taskbar, but it has been used on very few computers so
-> far. `smooth --try` starts it next to the normal taskbar and changes nothing.
+> **State: 0.6, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
 ## What it does
 
@@ -334,6 +371,10 @@ previews that can be dragged to where the window should go, a program that wants
 screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
 sides.
+
+Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
+player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
+to hide these controls.
 
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
@@ -363,7 +404,7 @@ its file is, or uninstalls it.
 **AI plan limits** of all your accounts are one small mark on the bar, a ring for each that empties as the plan is used,
 quiet until little is left. A click shows how much of every limit is left, when it starts over, and whether it will last at
 this pace. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
-(every account you use in it), Claude Code, Codex, or [any file or address of your own](#limits-from-anywhere).
+(every account you use in it), the Claude app, Claude Code, Codex, or [any file or address of your own](#limits-from-anywhere).
 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
@@ -373,24 +414,41 @@ mode, colour picker, night light, and the icons other programs keep in the notif
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
-Colours follow the wallpaper. There is a dark and a light theme, English and Polish, keyboard control everywhere, names
-and values for screen readers, and no movement when Windows is told to show no animations.
+Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,
+and no movement when Windows is told to show no animations.
+
+**Languages:** English, Čeština, Deutsch, Español, Français, Italiano, Magyar, Polski, Português, Tiếng Việt, Türkçe, Русский, 日本語,
+简体中文, 繁體中文 and 한국어. Smooth follows the display language of Windows, or the one you choose under *Settings → General*. A better word
+or another language is [a small change](CONTRIBUTING.md#languages).
 
 | Keys | |
 |---|---|
-| <kbd>Win</kbd> | Start and search |
+| <kbd>Win</kbd> or <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Start and search |
 | <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | that app on the bar; with <kbd>Shift</kbd> a new window |
 | <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
+| <kbd>Win</kbd>+<kbd>N</kbd> | notifications in the home panel |
+| <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>V</kbd> | volume of each app, and where the sound goes |
 | <kbd>Win</kbd>+<kbd>B</kbd> | focus the first notification-area icon in quick settings. Use the arrows to choose one and <kbd>Shift</kbd>+<kbd>F10</kbd> or the Menu key to open its menu |
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> shows only pictures, texts or files |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
-| middle click on an app | new window |
+| middle click on an app | new window by default. Turn on *Settings → Bar → Apps → Middle-click to close an app* to close all its windows instead |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
-| right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon ends its program |
+| right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 
 Each of these can be handed back to Windows in the settings.
 
-To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*.
+Turn on *Settings → Bar → Floating panels* to open Start, search, quick settings and other panels above the bar without moving its icons.
+If the bar is at the top, panels open below it. Turn the switch off to let the islands expand again.
+
+To show the bar on the main monitor alone, turn off *Settings → Bar → On every screen*. With a bar on every screen, *Open apps* below it chooses
+whether each shows all open apps or only those with a window on that screen.
+
+Turn on *Settings → Bar → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
+Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
+
+To keep a notification-area icon on the bar, open quick settings and choose *Pin icons* beside *In the background*.
+You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
+Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
 
 ## Your taskbar always comes back
 
@@ -416,8 +474,8 @@ smooth.exe --install    copies it to your programs, with a shortcut
 The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
 
-`--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it. Settings, to-dos and the rest live in
-`%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand.
+`--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
+`%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand. They are only deleted if you say so.
 
 Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 
@@ -429,7 +487,7 @@ Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, Dece
 
 | | |
 |---|---|
-| Program file | 3.1 MB, nothing beside it |
+| Program file | 4.2 MB, nothing beside it |
 | From starting it to seeing the bar | 120–150 ms |
 | Private memory, one 1080p screen | 25 MB; 36 MB after Start has shown its apps |
 | Private memory, three screens | 37 MB |
@@ -454,10 +512,12 @@ else talks to the network only once you switch it on:
 | Calendars | the `.ics` addresses you add |
 | AI plan limits | the `https://` addresses you add, if any |
 
-Login codes are found by looking at notifications on your computer, and stay there. The clipboard list, pictures included, is
-a folder on your computer and nothing else. It can be switched off, and leaves out what password managers mark as private. AI plan limits come from files T3 Code and Codex keep on your computer and from the
-status line of Claude Code, which you can connect in the settings; Smooth never signs in anywhere for them. The pictures of
-people in notifications come from the list of notifications Windows keeps.
+Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
+pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and
+leaves out what password managers mark as private. AI plan limits come from files T3 Code, the Claude app and Codex keep on
+your computer and from the status line of Claude Code, which you can connect and disconnect in the settings; Smooth never
+signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which
+is only read while the home panel, the pill or login codes need it.
 
 ## Limits from anywhere
 

@@ -1,12 +1,12 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
 use crate::jobs;
-use crate::overlay::{grows_from, Slot};
+use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use smooth_core::alarm::Remind;
-use smooth_core::config::Island;
+use smooth_core::config::Alerts;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
@@ -16,6 +16,7 @@ use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, nightlight, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
+use windows::Win32::Foundation::RECT;
 
 /// Where an action was started.
 #[derive(Clone, Copy)]
@@ -28,9 +29,15 @@ pub struct At {
 }
 
 impl App {
+    pub fn show_desktop(&mut self) {
+        self.close(false);
+        if !taskbar::toggle_desktop() {
+            self.say(tr("Show desktop"), tr("That did not work"));
+        }
+    }
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
-        if at.slot == Slot::Menu && !matches!(a, Act::PreviewPage(_) | Act::CloseWindow(_)) {
+        if at.slot == Slot::Menu && !matches!(a, Act::PreviewPage(_) | Act::CloseWindow(_) | Act::Media(media::Cmd::Preview(..))) {
             self.close_menu();
         }
         match a {
@@ -40,7 +47,7 @@ impl App {
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
                     self.close(false);
                 }
-                let from = if matches!(m, Menu::Language | Menu::Position) { rect(at.from.x, at.from.y, at.from.w, at.from.h + 4.0) } else { rect(at.x, at.y, 0.0, 0.0) };
+                let from = if matches!(m, Menu::Language | Menu::Position | Menu::Seconds) { rect(at.from.x, at.from.y, at.from.w, at.from.h + 4.0) } else { rect(at.x, at.y, 0.0, 0.0) };
                 self.open_menu(What::Menu(m), at.monitor, from)
             }
             // It must not take the keyboard from whatever the screenshot is for.
@@ -53,13 +60,13 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = matches!(w, What::Widget(smooth_core::config::Island::Apps)).then_some(at.from);
+                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&self.st, &w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
             Act::Close => self.shut(true),
 
-            Act::App(id) => self.app(&id),
+            Act::App(id) => self.app(&id, at.monitor),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::PreviewPage(page) => {
                 self.st.preview_page = page;
@@ -129,7 +136,7 @@ impl App {
                 c.bar.icons.remove(&id);
             }),
             Act::CloseApp(id) => {
-                for h in self.windows_of(&id) {
+                for h in self.windows_of(&id, at.monitor) {
                     wins::close(h);
                 }
             }
@@ -151,6 +158,7 @@ impl App {
                 self.close(false);
                 wins::activate(h);
             }
+            Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.leave_out(h);
@@ -223,43 +231,8 @@ impl App {
                 self.todos_changed();
             }
             Act::TodoRename(i) => self.rename(i),
-            Act::AlarmAdd(text) => {
-                if self.add_alarm(&text) {
-                    self.open(What::Widget(Island::Alarms), Some(at.monitor), None);
-                }
-            }
-            Act::AlarmOpen(i) => {
-                self.st.alarm_open = (self.st.alarm_open != Some(i)).then_some(i);
-                self.dirty |= topic::TURN;
-            }
-            Act::AlarmToggle(i) => self.change_alarm(i, |a| a.on ^= true),
-            Act::AlarmDay(i, d) => self.change_alarm(i, |a| (a.days, a.on) = (a.days ^ 1 << d, true)),
-            Act::AlarmDelete(i) => {
-                if i < self.st.alarms.list.len() {
-                    self.st.alarms.list.remove(i);
-                }
-                self.st.alarm_open = None;
-                self.alarms_changed();
-            }
-            Act::RingStop => {
-                self.ring_stop();
-            }
-            Act::RingSnooze => self.ring_snooze(),
-            Act::Later(secs) => {
-                self.plan(secs);
-                if self.panel() != Some(&What::Widget(Island::Shutdown)) {
-                    self.open(What::Widget(Island::Shutdown), Some(at.monitor), None);
-                }
-            }
-            Act::LaterKind(s) => {
-                self.st.later_act = s;
-                if let Some(l) = &mut self.st.later {
-                    l.act = s;
-                }
-                self.dirty |= topic::TIMER | topic::TURN;
-            }
-            Act::LaterMore => self.plan_more(),
-            Act::LaterStop => self.plan_stop(),
+            a @ (Act::AlarmAdd(_) | Act::AlarmOpen(_) | Act::AlarmToggle(_) | Act::AlarmDay(..) | Act::AlarmDelete(_)) => self.alarm_act(a, at.monitor),
+            a @ (Act::RingStop | Act::RingSnooze | Act::Later(_) | Act::LaterKind(_) | Act::LaterMore | Act::LaterStop) => self.alarm_act(a, at.monitor),
             Act::TodoClear => {
                 self.st.todos.retain(|t| !t.done);
                 self.todos_changed();
@@ -284,7 +257,7 @@ impl App {
             }
             Act::NoteDismiss(id) => self.dismiss(id),
             Act::NotesClear => {
-                let _ = self.to.notes.send(notify::Cmd::Clear);
+                self.to.notes(notify::Cmd::Clear);
                 self.away.extend(self.st.notes.drain(..).map(|n| n.id));
                 self.st.toast = None;
                 self.dirty |= topic::NOTES | topic::TURN;
@@ -339,6 +312,7 @@ impl App {
                 self.dirty |= topic::TURN;
             }
             Act::Field(f) => self.set_field(Some(f)),
+            Act::OwnSeconds => self.set_field(Some(Field::Seconds)),
             Act::Submit(f) => self.submit(f),
             Act::Result(i) => {
                 if let Some(h) = self.st.results.get(i).cloned() {
@@ -351,8 +325,12 @@ impl App {
             Act::Wifi(on) => {
                 self.st.net.wifi = Some(on);
                 let _ = self.to.net.send(net::Cmd::WifiPower(on));
+                if on {
+                    self.after(Tick::Rescan, 0);
+                }
                 self.dirty |= topic::NET;
             }
+            Act::RefreshWifi => self.after(Tick::Rescan, 0),
             Act::Bluetooth(on) => {
                 self.st.net.bluetooth = Some(on);
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
@@ -384,6 +362,11 @@ impl App {
                 let _ = self.to.audio.send(audio::Cmd::Device(id));
                 self.dirty |= topic::SOUND;
             }
+            Act::Mixer => {
+                self.st.mixer ^= true;
+                let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer));
+                self.dirty |= topic::SOUND;
+            }
             Act::Mute => {
                 self.st.sound.muted ^= true;
                 let _ = self.to.audio.send(audio::Cmd::ToggleMute);
@@ -397,14 +380,13 @@ impl App {
                 self.dirty |= topic::SOUND;
             }
             Act::Mode(m) => {
-                power::set_mode(m);
-                self.st.mode = power::mode();
+                self.st.mode = Some(m);
+                let _ = self.to.power.send(power::Pick::Mode(m));
                 self.dirty |= topic::POWER;
             }
             Act::Plan(id) => {
-                power::set_plan(id);
-                self.st.plans = power::plans();
-                self.st.mode = power::mode();
+                self.st.plans.iter_mut().for_each(|p| p.active = p.id == id);
+                let _ = self.to.power.send(power::Pick::Plan(id));
                 self.dirty |= topic::POWER;
             }
 
@@ -486,11 +468,17 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
-            Act::ClaudeSetup => {
-                match crate::install::claude_setup() {
-                    Ok(()) => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
-                    Err(e) => self.say(tr("That did not work"), &e),
+            Act::Claude(to) => {
+                let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
+                match &done {
+                    Ok(()) if to == Claude::Code => self.say("Claude Code", tr("Connected. The limits appear after its next answer.")),
+                    Ok(()) => {}
+                    Err(e) => self.say(tr("That did not work"), e),
                 }
+                if done.is_ok() || to == Claude::Off {
+                    self.set(|c| c.ai.claude = to != Claude::Off);
+                }
+                self.after(Tick::Limits, 0);
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
@@ -518,12 +506,12 @@ impl App {
         }
     }
 
-    fn windows_of(&self, id: &str) -> Vec<isize> {
-        self.st.tasks.iter().find(|t| t.id == id).map(|t| t.windows.clone()).unwrap_or_default()
+    fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
+        self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
     /// A click on an app: start it, bring it forward, put it away, or go to its next window.
-    fn app(&mut self, id: &str) {
-        let w = self.windows_of(id);
+    fn app(&mut self, id: &str, monitor: isize) {
+        let w = self.windows_of(id, monitor);
         let front = w.iter().position(|h| *h == self.st.active);
         let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
         let Some(first) = w.first().copied() else {
@@ -550,7 +538,9 @@ impl App {
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
     fn show(&mut self, id: &str) {
-        let Some(w) = smooth_core::tasks::to_show(&self.windows_of(id), self.st.active) else {
+        // On whatever screen it is.
+        let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
+        let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {
             return self.launch(id.to_string(), false);
         };
         self.close(false);
@@ -586,7 +576,7 @@ impl App {
     }
     fn dismiss(&mut self, id: u32) {
         if id != 0 {
-            let _ = self.to.notes.send(notify::Cmd::Remove(id));
+            self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
             self.away.insert(id);
         }
@@ -598,12 +588,14 @@ impl App {
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
-            let x = screen.m.x + (at.x * screen.scale).round() as i32;
-            let y = screen.m.y + (at.y * screen.scale).round() as i32;
-            if c == tray::Click::Right && self.panel() == Some(&What::Quick(Quick::Main)) {
+            let point = |x: f32, y: f32| (screen.m.x + (x * screen.scale).round() as i32, screen.m.y + (y * screen.scale).round() as i32);
+            let (x, y) = point(at.x, at.y);
+            let ((left, top), (right, bottom)) = (point(at.from.x, at.from.y), point(at.from.right(), at.from.bottom()));
+            // Some programs open their menu with the left button too.
+            if c == tray::Click::Right || self.shown.panel.is_none() {
                 self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
             }
-            tray::click(&t, c, x, y);
+            tray::click(&t, c, x, y, RECT { left, top, right, bottom });
         }
     }
     pub fn copy(&self, t: &str) -> bool {
@@ -613,27 +605,7 @@ impl App {
         }
         clipboard::write(self.link_host(), &clipboard::Clip::Text(t.into()))
     }
-    pub fn todo_told(&mut self, c: &smooth_core::mcp::Change) {
-        let today = self.st.today();
-        if self.st.cfg.home.agents && c.apply(&mut self.st.todos, today) {
-            self.todos_changed();
-            self.save();
-        }
-    }
-    pub fn rename(&mut self, i: usize) {
-        let Some(t) = self.st.todos.get(i) else { return };
-        let (f, mut draft) = (Field::Rename(t.id), TextBox::new(&t.text));
-        if self.st.field == Some(f) {
-            return;
-        }
-        draft.select_all();
-        self.set_field(None);
-        self.st.drafts.insert(f, draft);
-        self.set_field(Some(f));
-        self.renamed_from = self.focus;
-        self.show_focus(None);
-    }
-    fn todos_changed(&mut self) {
+    pub fn todos_changed(&mut self) {
         self.unsaved.todos = true;
         self.after(Tick::Save, 500);
         self.dirty |= topic::LISTS | topic::TURN;
@@ -699,9 +671,10 @@ impl App {
             Field::Search | Field::Filter | Field::Clips => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
-                let Some(e) = quickadd::parse(&text, today) else { return };
                 // On another day's page a day has to be named only to mean a different one.
-                let day = if f == Field::Agenda && e.day == today { self.st.day } else { e.day };
+                let page = if f == Field::Agenda { self.st.day } else { today };
+                let Some(e) = quickadd::parse(&text, today, page) else { return };
+                let day = e.day;
                 match (f, e.minutes) {
                     (Field::Todo, None) => {
                         self.st.todos.push(Todo::new(e.title, false, day));
@@ -789,7 +762,7 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.scroll.list(&text));
             }
-            Field::Name | Field::Font | Field::Github | Field::Rename(_) => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Seconds | Field::Rename(_) => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -799,6 +772,13 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::Seconds => {
+                if let Some(n) = t.parse().ok().filter(|n| (1..=Alerts::LONGEST).contains(n)) {
+                    self.set(|c| c.alerts.seconds = n);
+                }
+                self.st.drafts.insert(f, TextBox::new(&self.st.cfg.alerts.brief().as_secs().to_string()));
+                self.dirty |= topic::VIEW;
+            }
             Field::Rename(id) => {
                 self.st.drafts.remove(&f);
                 if self.st.todos.iter_mut().find(|x| x.id == id).is_some_and(|x| x.rename(&t)) {

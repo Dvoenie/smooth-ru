@@ -6,7 +6,7 @@ use std::os::windows::io::AsRawHandle;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use windows::core::{w, HSTRING};
+use windows::core::{w, Owned, HSTRING};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGIOutput};
 use windows::Win32::Graphics::Gdi::*;
@@ -117,7 +117,7 @@ pub fn stop() {
     let _ = h.thread.join();
 }
 
-fn alone(s: &Shared) -> Option<Owned> {
+fn alone(s: &Shared) -> Option<Owned<HANDLE>> {
     let mut asked = None::<Instant>;
     loop {
         if let Some(o) = own() {
@@ -140,15 +140,9 @@ fn alone(s: &Shared) -> Option<Owned> {
     }
 }
 
-struct Owned(HANDLE);
-impl Drop for Owned {
-    fn drop(&mut self) {
-        let _ = unsafe { CloseHandle(self.0) };
-    }
-}
-fn own() -> Option<Owned> {
+fn own() -> Option<Owned<HANDLE>> {
     unsafe {
-        let h = Owned(CreateMutexW(None, false, &HSTRING::from(LOCK)).ok()?);
+        let h = Owned::new(CreateMutexW(None, false, &HSTRING::from(LOCK)).ok()?);
         (GetLastError() != ERROR_ALREADY_EXISTS).then_some(h)
     }
 }
@@ -332,7 +326,7 @@ fn send(up: i32, side: i32) {
 
 #[derive(Default)]
 struct Pace {
-    timer: Option<Owned>,
+    timer: Option<Owned<HANDLE>>,
     outputs: HashMap<isize, IDXGIOutput>,
     failed: Option<Instant>,
     last: Option<(isize, Instant)>,
@@ -366,12 +360,12 @@ impl Pace {
         let sleep = due.saturating_duration_since(Instant::now()).saturating_sub(SPIN);
         if !sleep.is_zero() {
             if self.timer.is_none() {
-                self.timer = unsafe { CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0) }.ok().map(Owned);
+                self.timer = unsafe { CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0) }.ok().map(|h| unsafe { Owned::new(h) });
             }
             let ticks = -((sleep.as_nanos() / 100) as i64);
             match &self.timer {
-                Some(t) if unsafe { SetWaitableTimer(t.0, &ticks, 0, None, None, false) }.is_ok() => unsafe {
-                    WaitForSingleObject(t.0, INFINITE);
+                Some(t) if unsafe { SetWaitableTimer(**t, &ticks, 0, None, None, false) }.is_ok() => unsafe {
+                    WaitForSingleObject(**t, INFINITE);
                 },
                 _ => std::thread::sleep(sleep),
             }

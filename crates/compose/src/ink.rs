@@ -1,7 +1,6 @@
 use crate::desktop::{Inks, Patch, Scene, Seen, SHRINK};
-use crate::effect::Effect;
+use crate::effect::{source, Effect};
 use windows::core::*;
-use windows::Graphics::Effects::IGraphicsEffectSource;
 use windows::UI::Composition::*;
 use windows_numerics::Vector2;
 
@@ -10,7 +9,6 @@ const WHAT: &HSTRING = h!("what");
 const BEHIND: &HSTRING = h!("behind");
 
 pub(crate) fn masks(c: &Compositor, turns: f32) -> Result<[CompositionEffectFactory; 2]> {
-    let source = |name: &HSTRING| CompositionEffectSourceParameter::Create(name)?.cast::<IGraphicsEffectSource>();
     let mask = |steep: f32| c.CreateEffectFactory(&Effect::within(source(WHAT)?, Effect::brighter(source(BEHIND)?, turns, steep).cast()?));
     Ok([mask(STEEP)?, mask(-STEEP)?])
 }
@@ -32,9 +30,7 @@ impl Ink {
         even.SetSourceVisual(&sheet)?;
         even.StartAnimation(h!("SourceSize"), &size)?;
         let behind = c.CreateSurfaceBrushWithSurface(&even)?;
-        behind.SetStretch(CompositionStretch::None)?;
-        behind.SetHorizontalAlignmentRatio(0.0)?;
-        behind.SetVerticalAlignmentRatio(0.0)?;
+        crate::gfx::lay(&behind)?;
         behind.SetScale(Vector2 { X: SHRINK, Y: SHRINK })?;
         let (left, top) = (format!("(g.px - g.w * g.ax - {more})"), format!("(g.py - g.h * g.ay - {more})"));
         behind.StartAnimation(h!("Offset"), &shape(&HSTRING::from(format!("Vector2({SHRINK} * {x} - {left}, {SHRINK} * {y} - {top})")))?)?;

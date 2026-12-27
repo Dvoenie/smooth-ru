@@ -85,6 +85,10 @@ fn own_hue(i: &Item, of: u64, rank: usize) -> Option<usize> {
     (i.part != Part::Folder || (i.size as f64) < of as f64 * ALONE).then_some(rank)
 }
 
+pub fn join(dir: &str, name: &str) -> String {
+    format!("{}\\{name}", dir.trim_end_matches('\\'))
+}
+
 impl Plan<'_> {
     fn items(&self, folder: u32, total: u64, area: Rect) -> Vec<Item> {
         let least = (total as f64 * (SMALLEST * SMALLEST) as f64 / (area.w * area.h).max(1.0) as f64) as u64;
@@ -99,7 +103,7 @@ impl Plan<'_> {
             return;
         }
         let name = if matches!(i.part, Part::File | Part::Folder) { self.source.name(inside, i.place) } else { String::new() };
-        let path = if name.is_empty() { String::new() } else { format!("{}\\{name}", path.trim_end_matches('\\')) };
+        let path = if name.is_empty() { String::new() } else { join(path, &name) };
         let area = rect(r.x + PAD, r.y + HEAD, r.w - 2.0 * PAD, r.h - HEAD - PAD);
         let kids = match i.folder.filter(|_| r.w >= FRAME.0 && r.h >= FRAME.1) {
             Some(f) => self.items(f, i.size, area),

@@ -1,4 +1,4 @@
-use crate::effect::Effect;
+use crate::effect::{source, Effect};
 use crate::gfx::Gfx;
 use crate::ink;
 use crate::lens;
@@ -155,7 +155,7 @@ const WINDOWS: &HSTRING = h!("windows");
 const GROUND: &HSTRING = h!("ground");
 
 fn mirrored(name: &HSTRING) -> Result<IGraphicsEffectSource> {
-    Effect::mirror(CompositionEffectSourceParameter::Create(name)?.cast()?).cast()
+    Effect::mirror(source(name)?).cast()
 }
 
 fn look(c: &Compositor, plain: Option<Color>, haze: Haze) -> Result<Looks> {
@@ -208,9 +208,7 @@ impl Scene {
         let whole = sides.map(|(_, side, ..)| format!("(Ceil(g.{side} / {SHRINK} / {STEP}) * {STEP} + {})", margin * 2.0 + 1.0));
 
         let aim = |b: &CompositionSurfaceBrush| -> Result<()> {
-            b.SetStretch(CompositionStretch::None)?;
-            b.SetHorizontalAlignmentRatio(0.0)?;
-            b.SetVerticalAlignmentRatio(0.0)?;
+            crate::gfx::lay(b)?;
             b.StartAnimation(h!("Offset"), &shape(&HSTRING::from(format!("Vector2(-{}, -{})", origin[0], origin[1])))?)
         };
         let clear = look.CreateBrush()?;

@@ -1,9 +1,8 @@
 use crate::desktop::{Patch, Seen, SHRINK, STEP};
-use crate::effect::Effect;
+use crate::effect::{source, Effect};
 use crate::glass::Amount;
 use std::ops::Range;
 use windows::core::*;
-use windows::Graphics::Effects::IGraphicsEffectSource;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
 
@@ -138,10 +137,9 @@ impl Ring<'_> {
     fn soft(&self, stacks: &[(&Hue, ContainerVisual)], unit: f32, soft: f32) -> Result<SpriteVisual> {
         let (c, spare) = (self.c, SPARE * unit * soft);
         let size = self.expr(format!("Vector2(Ceil((g.w + {0}) / {SHRINK} / {STEP}) * {STEP}, Ceil((g.h + {0}) / {SHRINK} / {STEP}) * {STEP})", spare * 2.0))?;
-        let source = |h: &Hue| CompositionEffectSourceParameter::Create(h.name)?.cast::<IGraphicsEffectSource>();
         let joined = match stacks {
-            [one] => source(one.0)?,
-            _ => Effect::sum(stacks.iter().map(|(h, _)| Effect::only(source(h)?, h.share, stacks.len()).cast()).collect::<Result<_>>()?).cast()?,
+            [one] => source(one.0.name)?,
+            _ => Effect::sum(stacks.iter().map(|(h, _)| Effect::only(source(h.name)?, h.share, stacks.len()).cast()).collect::<Result<_>>()?).cast()?,
         };
         let brush = c.CreateEffectFactory(&Effect::blur(joined, SOFTEN * unit * soft / SHRINK))?.CreateBrush()?;
         for (hue, rings) in stacks {

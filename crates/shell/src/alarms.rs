@@ -27,6 +27,34 @@ pub fn session_name(s: Session) -> &'static str {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Due {
+    Missed,
+    Now,
+    Warn,
+    Wait,
+}
+fn due(l: &Later, now: Instant) -> Due {
+    let left = l.ends.saturating_duration_since(now);
+    if now.saturating_duration_since(l.ends) > MISSED {
+        Due::Missed
+    } else if left.is_zero() && l.warned {
+        Due::Now
+    } else if left <= NOTICE && !l.warned {
+        Due::Warn
+    } else {
+        Due::Wait
+    }
+}
+fn more(l: &mut Later, now: Instant) {
+    l.ends = l.ends.max(now) + Duration::from_secs(MORE as u64 * 60);
+    l.total = l.ends.saturating_duration_since(now).as_secs() as i64;
+    l.warned = false;
+}
+fn snoozed(r: Ring, now: Instant, clock: i64) -> Ring {
+    Ring { until: now + Duration::from_secs(SNOOZE as u64 * 60), at: clock + SNOOZE * 60, ..r }
+}
+
 impl App {
     fn silent(&self) -> bool {
         self.run.hands_off || self.run.trial
@@ -41,6 +69,53 @@ impl App {
         if self.game {
             let gone = !self.st.urgent();
             self.screens.iter().for_each(|s| s.vanish(gone));
+        }
+    }
+    fn urgent_changed(&mut self) {
+        self.show_urgent();
+        self.dirty |= topic::TIMER | topic::PILL | topic::TURN;
+    }
+    fn missed(&mut self, at: i64, label: &str) {
+        let at = self.st.clock(minutes(at));
+        self.say(tr("Missed alarm"), format!("{at}  {label}").trim());
+    }
+    pub fn alarm_act(&mut self, a: Act, monitor: isize) {
+        match a {
+            Act::AlarmAdd(text) => {
+                if self.add_alarm(&text) {
+                    self.open(What::Widget(Island::Alarms), Some(monitor), None);
+                }
+            }
+            Act::AlarmOpen(i) => {
+                self.st.alarm_open = (self.st.alarm_open != Some(i)).then_some(i);
+                self.dirty |= topic::TURN;
+            }
+            Act::AlarmToggle(i) => self.change_alarm(i, |a| a.on ^= true),
+            Act::AlarmDay(i, d) => self.change_alarm(i, |a| (a.days, a.on) = (a.days ^ 1 << d, true)),
+            Act::AlarmDelete(i) => {
+                if i < self.st.alarms.list.len() {
+                    self.st.alarms.list.remove(i);
+                }
+                self.st.alarm_open = None;
+                self.alarms_changed();
+            }
+            Act::RingStop => {
+                self.ring_stop();
+            }
+            Act::RingSnooze => self.ring_snooze(),
+            Act::Later(secs) => {
+                self.plan(secs);
+                if self.panel() != Some(&What::Widget(Island::Shutdown)) {
+                    self.open(What::Widget(Island::Shutdown), Some(monitor), None);
+                }
+            }
+            Act::LaterKind(s) => {
+                self.st.later_act = s;
+                self.dirty |= topic::TIMER | topic::TURN;
+            }
+            Act::LaterMore => self.plan_more(),
+            Act::LaterStop => self.plan_stop(),
+            _ => {}
         }
     }
     pub fn alarms_changed(&mut self) {
@@ -67,8 +142,7 @@ impl App {
         }
         let (late, fresh): (Vec<_>, Vec<_>) = due.into_iter().partition(|d| d.late);
         if let Some(d) = late.first() {
-            let at = self.st.clock(minutes(d.at));
-            self.say(tr("Missed alarm"), format!("{at}  {}", d.label).trim());
+            self.missed(d.at, &d.label);
         }
         if let Some(d) = fresh.first() {
             let labels: Vec<&str> = fresh.iter().map(|d| d.label.as_str()).filter(|l| !l.is_empty()).collect();
@@ -81,7 +155,7 @@ impl App {
         let lead = match day.days() - Date::of(now).days() {
             0 if all_day => tr("Today").to_string(),
             0 if start <= now => tr("now").to_string(),
-            0 => format!("{} {}", tr("in"), span(start - now)),
+            0 => tr("in {}").replace("{}", &span(start - now)),
             1 => tr("Tomorrow").to_string(),
             _ => long_date(day),
         };
@@ -90,7 +164,7 @@ impl App {
         if let Some(t) = &mut self.st.toast {
             t.note.app = tr("Reminder").into();
             t.to = To::Day(day);
-            t.until += REMINDER;
+            t.until = self.st.cfg.alerts.time().and(t.until).map(|u| u + REMINDER);
         }
         if !self.silent() {
             sound::remind();
@@ -110,21 +184,19 @@ impl App {
     pub fn ring_stop(&mut self) -> Option<Ring> {
         let was = self.st.ring.take();
         sound::stop();
-        self.show_urgent();
-        self.dirty |= topic::TIMER | topic::PILL | topic::TURN;
+        self.urgent_changed();
         was
     }
     pub fn ring_snooze(&mut self) {
         if let Some(r) = self.ring_stop() {
-            self.st.snoozed = Some(Ring { until: Instant::now() + Duration::from_secs(SNOOZE as u64 * 60), at: util::local_now() + SNOOZE * 60, ..r });
+            self.st.snoozed = Some(snoozed(r, Instant::now(), util::local_now()));
         }
     }
     pub fn ring_tick(&mut self) {
         let now = Instant::now();
         if self.st.ring.as_ref().is_some_and(|r| r.until <= now) {
             if let Some(r) = self.ring_stop() {
-                let at = self.st.clock(minutes(r.at));
-                self.say(tr("Missed alarm"), format!("{at}  {}", r.label).trim());
+                self.missed(r.at, &r.label);
             }
         }
         if let Some(r) = self.st.snoozed.take_if(|r| r.until <= now) {
@@ -150,55 +222,53 @@ impl App {
     }
 
     pub fn plan(&mut self, secs: i64) {
-        let act = self.st.later_act;
-        self.st.later = Some(Later { act, total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), warned: false });
+        self.st.later = Some(Later { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), warned: false });
         self.cancel(Tick::Later);
-        self.show_urgent();
-        self.dirty |= topic::TIMER | topic::PILL | topic::TURN;
+        self.urgent_changed();
     }
     pub fn plan_more(&mut self) {
         if let Some(l) = &mut self.st.later {
-            l.ends = l.ends.max(Instant::now()) + Duration::from_secs(MORE as u64 * 60);
-            l.total = l.left().as_secs() as i64;
-            l.warned = false;
+            more(l, Instant::now());
         }
         self.cancel(Tick::Later);
-        self.show_urgent();
-        self.dirty |= topic::TIMER | topic::PILL | topic::TURN;
+        self.urgent_changed();
     }
     pub fn plan_stop(&mut self) {
         self.st.later = None;
-        self.show_urgent();
-        self.dirty |= topic::TIMER | topic::PILL | topic::TURN;
+        self.urgent_changed();
     }
     pub fn plan_tick(&mut self) {
+        let act = self.st.later_act;
         let Some(l) = &mut self.st.later else { return };
-        let (left, act) = (l.left(), l.act);
-        if l.ends.elapsed() > MISSED {
-            self.plan_stop();
-            self.say(tr("The planned moment has passed"), session_name(act));
-            return;
-        }
-        if left.is_zero() && l.warned {
-            self.plan_stop();
-            if self.silent() {
-                self.say(session_name(act), tr("Only a trial: nothing happens"));
-            } else {
-                self.session(act);
+        let now = Instant::now();
+        match due(l, now) {
+            Due::Missed => {
+                self.plan_stop();
+                self.say(tr("The planned moment has passed"), session_name(act));
+                return;
             }
-            return;
-        }
-        if left <= NOTICE && !l.warned {
-            l.warned = true;
-            if left.is_zero() {
-                l.ends = Instant::now() + NOTICE;
+            Due::Now => {
+                self.plan_stop();
+                if self.silent() {
+                    self.say(session_name(act), tr("Only a trial: nothing happens"));
+                } else {
+                    self.session(act);
+                }
+                return;
             }
-            if !self.silent() {
-                sound::remind();
+            Due::Warn => {
+                l.warned = true;
+                if l.ends <= now {
+                    l.ends = now + NOTICE;
+                }
+                if !self.silent() {
+                    sound::remind();
+                }
+                crate::uia::announce(self, session_name(act));
+                self.uncover();
+                self.dirty |= topic::TURN;
             }
-            crate::uia::announce(self, session_name(act));
-            self.uncover();
-            self.dirty |= topic::TURN;
+            Due::Wait => {}
         }
         self.dirty |= topic::TIMER | topic::PILL;
     }
@@ -219,5 +289,50 @@ impl App {
         if let Some(t) = [&self.st.ring, &self.st.snoozed].into_iter().flatten().map(|r| r.until).min() {
             self.at(Tick::Ring, t);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    fn later(ends: Instant, warned: bool) -> Later {
+        Later { total: 5400, ends, warned }
+    }
+
+    #[test]
+    fn a_planned_shut_down_always_warns_before_it_happens() {
+        let ends = Instant::now() + Duration::from_secs(3600);
+        assert_eq!(due(&later(ends, false), ends - NOTICE - SECOND), Due::Wait);
+        assert_eq!(due(&later(ends, false), ends - NOTICE), Due::Warn);
+        assert_eq!(due(&later(ends, false), ends), Due::Warn);
+        assert_eq!(due(&later(ends, true), ends - SECOND), Due::Wait);
+        assert_eq!(due(&later(ends, true), ends), Due::Now);
+    }
+    #[test]
+    fn a_moment_slept_through_does_not_shut_down() {
+        let ends = Instant::now() + Duration::from_secs(3600);
+        for warned in [false, true] {
+            assert_eq!(due(&later(ends, warned), ends + MISSED + SECOND), Due::Missed);
+        }
+        assert_eq!(due(&later(ends, false), ends + MISSED), Due::Warn);
+    }
+    #[test]
+    fn more_time_counts_from_the_end_and_warns_again() {
+        let now = Instant::now();
+        let mut l = later(now + 20 * SECOND, true);
+        more(&mut l, now);
+        assert_eq!((l.ends, l.total, l.warned), (now + 620 * SECOND, 620, false));
+        let mut over = later(now, true);
+        more(&mut over, now + 5 * SECOND);
+        assert_eq!((over.ends, over.total), (now + 605 * SECOND, 600));
+    }
+    #[test]
+    fn snoozing_keeps_the_label_and_moves_the_time() {
+        let now = Instant::now();
+        let r = snoozed(Ring { label: "Gym".into(), at: 1000, until: now }, now, 1030);
+        assert_eq!((r.label.as_str(), r.at, r.until), ("Gym", 1630, now + 600 * SECOND));
     }
 }

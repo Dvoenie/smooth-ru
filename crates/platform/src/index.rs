@@ -2,7 +2,7 @@ use crate::stats::{self, Disk};
 use crate::util::{data_dir, now, reg_keys, reg_text, thread, PACKAGES};
 use crate::Post;
 use smooth_core::index::{self, Content, Found, Kind, Query, Scan, Stamp, Volume, ROOT};
-use smooth_core::storage::{layout, Block, Part};
+use smooth_core::storage::{join, layout, Block, Part};
 use smooth_core::Rect;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufWriter, Write};
@@ -40,15 +40,9 @@ const CALM: u32 = 3600;
 const PAUSE: Duration = Duration::from_secs(3600);
 const STALE: u32 = 6 * 3600;
 
-struct Handle(HANDLE);
-impl Drop for Handle {
-    fn drop(&mut self) {
-        let _ = unsafe { CloseHandle(self.0) };
-    }
-}
-fn open(path: &str, access: u32) -> Result<Handle> {
+fn open(path: &str, access: u32) -> Result<Owned<HANDLE>> {
     let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-    unsafe { CreateFileW(&HSTRING::from(path), access, share, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, None).map(Handle) }
+    unsafe { CreateFileW(&HSTRING::from(path), access, share, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, None).map(|h| Owned::new(h)) }
 }
 
 struct Mapped {
@@ -62,8 +56,8 @@ impl Mapped {
         let len = std::fs::metadata(path).ok()?.len() as usize;
         let file = open(&path.to_string_lossy(), GENERIC_READ.0).ok()?;
         unsafe {
-            let map = Handle(CreateFileMappingW(file.0, None, PAGE_READONLY, 0, 0, None).ok()?);
-            let view = MapViewOfFile(map.0, FILE_MAP_READ, 0, 0, 0);
+            let map = Owned::new(CreateFileMappingW(*file, None, PAGE_READONLY, 0, 0, None).ok()?);
+            let view = MapViewOfFile(*map, FILE_MAP_READ, 0, 0, 0);
             (!view.Value.is_null()).then_some(Mapped { view, len })
         }
     }
@@ -83,7 +77,7 @@ fn list(path: &str, buf: &mut [u64], name: &mut String) -> Option<(Vec<u64>, Con
     let h = open(&format!(r"\\?\{path}"), FILE_LIST_DIRECTORY.0).ok()?;
     let (mut ids, mut content, mut bytes) = (vec![], Content::default(), 0);
     unsafe {
-        while GetFileInformationByHandleEx(h.0, FileIdBothDirectoryInfo, buf.as_mut_ptr() as _, size_of_val(buf) as u32).is_ok() {
+        while GetFileInformationByHandleEx(*h, FileIdBothDirectoryInfo, buf.as_mut_ptr() as _, size_of_val(buf) as u32).is_ok() {
             let mut at = buf.as_ptr() as *const u8;
             loop {
                 let e = &*(at as *const FILE_ID_BOTH_DIR_INFO);
@@ -91,7 +85,7 @@ fn list(path: &str, buf: &mut [u64], name: &mut String) -> Option<(Vec<u64>, Con
                 name.clear();
                 name.extend(char::decode_utf16(text.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)));
                 if name != "." && name != ".." {
-                    let time = (e.LastWriteTime / 10_000_000 - 11_644_473_600).clamp(0, u32::MAX as i64) as u32;
+                    let time = (e.LastWriteTime / 10_000_000 - crate::util::EPOCH).clamp(0, u32::MAX as i64) as u32;
                     let has = |a: FILE_FLAGS_AND_ATTRIBUTES| e.FileAttributes & a.0 != 0;
                     let kind = match has(FILE_ATTRIBUTE_DIRECTORY) {
                         true if has(FILE_ATTRIBUTE_REPARSE_POINT) && e.EaSize & SURROGATE != 0 => Kind::Link,
@@ -141,7 +135,7 @@ fn store_apps(path: &str) -> Option<(Vec<u64>, Content, u64)> {
             continue;
         }
         let mut i = BY_HANDLE_FILE_INFORMATION::default();
-        if open(&root, FILE_READ_ATTRIBUTES.0).and_then(|h| unsafe { GetFileInformationByHandle(h.0, &mut i) }).is_err() {
+        if open(&root, FILE_READ_ATTRIBUTES.0).and_then(|h| unsafe { GetFileInformationByHandle(*h, &mut i) }).is_err() {
             continue;
         }
         let id = (i.nFileIndexHigh as u64) << 32 | i.nFileIndexLow as u64;
@@ -194,9 +188,6 @@ fn walk(letter: char, threads: usize, calm: &AtomicBool, seen: &AtomicU64) -> Sc
     std::thread::scope(|s| (0..threads).for_each(|_| drop(s.spawn(work))));
     scan.into_inner().unwrap()
 }
-fn join(dir: &str, name: &str) -> String {
-    format!("{}\\{name}", dir.trim_end_matches('\\'))
-}
 
 struct Journal {
     id: u64,
@@ -204,25 +195,25 @@ struct Journal {
     next: i64,
     size: i64,
 }
-fn root(letter: char) -> Result<Handle> {
+fn root(letter: char) -> Result<Owned<HANDLE>> {
     open(&format!("{letter}:\\"), FILE_LIST_DIRECTORY.0)
 }
-fn ask<I, O: Default>(h: &Handle, code: u32, input: Option<&I>) -> Result<O> {
+fn ask<I, O: Default>(h: &Owned<HANDLE>, code: u32, input: Option<&I>) -> Result<O> {
     let (mut out, mut n) = (O::default(), 0);
     let given = input.map(|i| i as *const I as *const _);
-    unsafe { DeviceIoControl(h.0, code, given, if input.is_some() { size_of::<I>() as u32 } else { 0 }, Some(&mut out as *mut O as _), size_of::<O>() as u32, Some(&mut n), None)? };
+    unsafe { DeviceIoControl(**h, code, given, if input.is_some() { size_of::<I>() as u32 } else { 0 }, Some(&mut out as *mut O as _), size_of::<O>() as u32, Some(&mut n), None)? };
     Ok(out)
 }
-fn journal(h: &Handle) -> Option<Journal> {
+fn journal(h: &Owned<HANDLE>) -> Option<Journal> {
     let j: USN_JOURNAL_DATA_V0 = ask::<(), _>(h, FSCTL_QUERY_USN_JOURNAL, None).ok()?;
     Some(Journal { id: j.UsnJournalID, first: j.FirstUsn, next: j.NextUsn, size: j.MaximumSize as i64 })
 }
-fn changed(h: &Handle, id: u64, from: i64) -> Option<(HashSet<u64>, i64)> {
+fn changed(h: &Owned<HANDLE>, id: u64, from: i64) -> Option<(HashSet<u64>, i64)> {
     let (mut at, mut out, mut buf) = (from, HashSet::new(), vec![0u64; 1 << 15]);
     loop {
         let q = READ_USN_JOURNAL_DATA_V0 { StartUsn: at, ReasonMask: REASONS, UsnJournalID: id, ..Default::default() };
         let mut n = 0;
-        unsafe { DeviceIoControl(h.0, READ_JOURNAL, Some(&q as *const _ as _), size_of_val(&q) as u32, Some(buf.as_mut_ptr() as _), size_of_val(&buf[..]) as u32, Some(&mut n), None).ok()? };
+        unsafe { DeviceIoControl(**h, READ_JOURNAL, Some(&q as *const _ as _), size_of_val(&q) as u32, Some(buf.as_mut_ptr() as _), size_of_val(&buf[..]) as u32, Some(&mut n), None).ok()? };
         let (next, base) = (buf[0] as i64, buf.as_ptr() as *const u8);
         let mut o = 8;
         while o + size_of::<USN_RECORD_V2>() <= n as usize {
@@ -414,7 +405,7 @@ impl Service {
             Cmd::Stop => {
                 self.on = false;
                 self.waiting.clear();
-                let kept = self.wanted.as_ref().map(|w| w.letter);
+                let kept = self.wanted_letter();
                 for l in stats::fixed().into_iter().filter(|l| Some(*l) != kept) {
                     self.disks.remove(&l);
                     let _ = std::fs::remove_file(place(l));
@@ -442,7 +433,7 @@ impl Service {
                 self.pace();
                 self.map();
                 if new {
-                    let l = self.wanted.as_ref().map(|w| w.letter);
+                    let l = self.wanted_letter();
                     self.disks.iter_mut().filter(|d| Some(*d.0) == l).for_each(|d| d.1.todo.push(ROOT));
                     self.look();
                     self.map_due = true;
@@ -458,11 +449,11 @@ impl Service {
                 self.map_due = true;
             }
             Cmd::Again => {
-                let silent = self.wanted.as_ref().map(|w| w.letter).filter(|l| self.disks.get(l).is_some_and(|d| d.v.stamp.journal == 0));
+                let silent = self.wanted_letter().filter(|l| self.disks.get(l).is_some_and(|d| d.v.stamp.journal == 0));
                 if let Some(l) = silent {
                     self.read(l);
                 }
-                if let Some(l) = self.wanted.as_ref().map(|w| w.letter) {
+                if let Some(l) = self.wanted_letter() {
                     self.need(l);
                 }
                 self.look();
@@ -513,27 +504,30 @@ impl Service {
         let calm = self.calm.clone();
         let (to, post, seen) = (self.to.clone(), self.post.clone(), Arc::new(AtomicU64::new(0)));
         thread("index read", move || {
-            let (done, watch) = (Arc::new(AtomicUsize::new(0)), seen.clone());
+            let (done, watch) = (Arc::new(AtomicBool::new(false)), seen.clone());
             let ended = done.clone();
             thread("index tell", move || {
-                while ended.load(SeqCst) == 0 {
+                while !ended.load(SeqCst) {
                     post(Event::Reading(letter, watch.load(SeqCst)));
                     std::thread::sleep(TELL);
                 }
             });
             let path = read(letter, &calm, &seen);
-            done.store(1, SeqCst);
+            done.store(true, SeqCst);
             let _ = to.send(Cmd::Ready(letter, path));
         });
     }
+    fn wanted_letter(&self) -> Option<char> {
+        self.wanted.as_ref().map(|w| w.letter)
+    }
     fn pace(&self) {
         let Some(l) = self.reading else { return };
-        let wanted = self.wanted.as_ref().is_some_and(|w| w.letter == l);
+        let wanted = self.wanted_letter() == Some(l);
         self.calm.store(!wanted && (self.disks.contains_key(&l) || turns(l)), SeqCst);
     }
     fn ready(&mut self, letter: char, path: Option<PathBuf>) {
         self.reading = None;
-        let wanted = self.wanted.as_ref().map(|w| w.letter);
+        let wanted = self.wanted_letter();
         match path {
             Some(new) if self.on || wanted == Some(letter) => self.swap(letter, &new),
             Some(new) => drop(std::fs::remove_file(new)),

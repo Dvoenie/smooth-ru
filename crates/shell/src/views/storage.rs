@@ -100,7 +100,7 @@ fn crumbs(ui: &mut Ui, mut a: Rect) {
     let skipped = parts.len().saturating_sub(CRUMBS);
     let mut path = String::new();
     for (i, p) in parts.iter().enumerate() {
-        path = if i == 0 { format!("{p}\\") } else { format!("{}\\{p}", path.trim_end_matches('\\')) };
+        path = if i == 0 { format!("{p}\\") } else { smooth_core::storage::join(&path, p) };
         if i > 0 && i <= skipped {
             if i == 1 {
                 ui.center("…", a.cut_left(24.0), 12.5, 400, c.faint);
@@ -160,9 +160,9 @@ fn footer(ui: &mut Ui, foot: Rect) {
     ui.right(dir, rect(a.x, a.y + 17.0, a.w, 16.0), 11.5, 400, c.faint);
 }
 
-fn ink(b: &Block, dark: bool, base: Color) -> Color {
+fn ink(b: &Block, leaf: bool, dark: bool, base: Color) -> Color {
     let depth = b.depth.min(5) as f32;
-    let part = match (b.leaf, dark) {
+    let part = match (leaf, dark) {
         (true, true) => 0.62,
         (true, false) => 0.5,
         (false, true) => 0.16 + 0.045 * depth,
@@ -207,7 +207,7 @@ pub fn body(ui: &mut Ui) {
             continue;
         }
         let made = matches!(b.part, Part::Free | Part::Other);
-        ui.p.fill(r, q, if made { c.card } else { ink(&Block { leaf, ..b.clone() }, c.dark, base) });
+        ui.p.fill(r, q, if made { c.card } else { ink(b, leaf, c.dark, base) });
         if !leaf {
             let mut h = rect(r.x + 6.0, r.y, r.w - 12.0, HEAD);
             if h.w > 110.0 {

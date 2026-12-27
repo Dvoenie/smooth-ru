@@ -4,6 +4,7 @@ use crate::feeds::Town;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Duration;
 
 macro_rules! choice {
     ($(#[$m:meta])* $n:ident { $($v:ident),+ }) => {
@@ -16,6 +17,11 @@ macro_rules! choice {
 }
 
 choice!(Edge { Bottom, Top });
+choice!(
+    /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
+    /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
+    AppsOn { Everywhere, MainAndOwn, Own }
+);
 choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
@@ -41,6 +47,10 @@ choice!(
     Seat { Bar, Panel, Hidden }
 );
 choice!(Position { Bar, TopLeft, Top, TopRight, BottomLeft, Bottom, BottomRight });
+choice!(
+    /// What the disk island tells: the space that is left, or how busy the drive is.
+    DiskShows { Free, Activity }
+);
 choice!(Glass { Live, Wallpaper, Solid, Liquid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -49,7 +59,6 @@ choice!(Clock { Auto, H24, H12 });
 choice!(DateStyle { Weekday, DayMonth, MonthDay });
 choice!(Reach { Listed, Others });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl, Ru });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -114,6 +123,9 @@ pub enum Island {
     Wallpaper,
     Alarms,
     Shutdown,
+    Tray,
+    Charge,
+    ShowDesktop,
 }
 
 impl Island {
@@ -131,6 +143,9 @@ impl Island {
         Island::Wallpaper,
         Island::Alarms,
         Island::Shutdown,
+        Island::Tray,
+        Island::Charge,
+        Island::ShowDesktop,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -157,7 +172,8 @@ pub struct Config {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
-    pub language: Lang,
+    /// `auto`, or the code of one of the languages in `i18n`.
+    pub language: String,
     pub name: String,
     pub size: Size,
     pub replace_taskbar: bool,
@@ -200,11 +216,19 @@ pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
+    /// Only with a bar on every screen.
+    pub apps_on: AppsOn,
+    /// Open panels beside the bar without moving its islands.
+    pub floating_panels: bool,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    /// App icon size in device-independent pixels.
+    pub icon_size: f32,
     pub magnify: bool,
+    pub middle_click_closes: bool,
     pub labels: bool,
+    pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -212,6 +236,27 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Pinned app id -> Start folder name. The pin list still determines order.
     pub start_folders: BTreeMap<String, String>,
+    /// Persistent notification icon identities, in the order they were pinned.
+    pub tray_pins: Vec<String>,
+}
+
+impl Bar {
+    pub fn toggle_tray_pin(&mut self, key: &str) {
+        if self.tray_pins.iter().any(|k| k == key) {
+            self.tray_pins.retain(|k| k != key);
+        } else {
+            self.tray_pins.push(key.to_owned());
+            if !self.order.contains(&Island::Tray) {
+                let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
+                self.order.insert(at, Island::Tray);
+            }
+        }
+    }
+}
+
+impl Bar {
+    pub const ICON_SIZE_MIN: f32 = 16.0;
+    pub const ICON_SIZE_MAX: f32 = 32.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -264,7 +309,23 @@ pub struct Alerts {
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     pub remind: i64,
+    pub low_charge: bool,
     pub muted: Vec<String>,
+}
+
+impl Alerts {
+    pub const ENDLESS: u32 = 0;
+    pub const LONGEST: u32 = 3600;
+    pub const TIMES: [u32; 4] = [4, 6, 10, 20];
+    pub fn time(&self) -> Option<Duration> {
+        (self.seconds != Self::ENDLESS).then(|| Duration::from_secs(self.seconds as u64))
+    }
+    pub fn brief(&self) -> Duration {
+        self.time().unwrap_or(Duration::from_secs(Self::default().seconds as u64))
+    }
+    pub fn own_time(&self) -> bool {
+        self.time().is_some() && !Self::TIMES.contains(&self.seconds)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -287,6 +348,8 @@ pub struct Feeds {
 pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
+    /// Read what the Claude app and Claude Code tell.
+    pub claude: bool,
     pub codex: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
@@ -331,7 +394,7 @@ pub struct Scroll {
 impl Default for General {
     fn default() -> Self {
         Self {
-            language: Lang::Auto,
+            language: crate::i18n::AUTO.into(),
             name: String::new(),
             size: Size::Normal,
             replace_taskbar: true,
@@ -385,15 +448,21 @@ impl Default for Bar {
             edge: Edge::Bottom,
             order: vec![Apps, Pill, Status],
             all_screens: true,
+            apps_on: AppsOn::Everywhere,
+            floating_panels: false,
             hide: Hide::Always,
             reserve_space: false,
+            icon_size: 26.0,
             magnify: true,
+            middle_click_closes: false,
             labels: true,
+            disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
             start_folders: BTreeMap::new(),
+            tray_pins: vec![],
         }
     }
 }
@@ -414,7 +483,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, position: Position::Bar, codes: true, seconds: 6, agents: Agents::Off, shots: true, remind: 10, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, position: Position::Bar, codes: true, seconds: 6, agents: Agents::Off, shots: true, remind: 10, low_charge: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -430,7 +499,7 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, colours: true, warn: true, accounts: BTreeMap::new() }
+        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, colours: true, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Default for Feel {
@@ -500,7 +569,15 @@ impl Config {
         c.repair();
         c
     }
+    /// Does anything need the notifications of other programs? If not, nobody reads them.
+    pub fn reads_notifications(&self) -> bool {
+        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+    }
     pub fn repair(&mut self) {
+        // A language this version does not have, from a newer one or a typo, follows the system.
+        if crate::i18n::find(&self.general.language).is_none() {
+            self.general.language = crate::i18n::AUTO.into();
+        }
         let mut seen = std::collections::HashSet::new();
         self.bar.order.retain(|i| seen.insert(*i));
         for (must, at) in [(Island::Apps, 0), (Island::Pill, 1), (Island::Status, usize::MAX)] {
@@ -509,11 +586,12 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.0, Look::THICKEST) } else { 0.62 };
+        self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         crate::knob::Knob::ALL.iter().for_each(|k| k.repair(&mut self.look));
-        if !self.look.accent.is_empty() && Color::parse(&self.look.accent).is_none() {
+        if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
-        self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        self.alerts.seconds = self.alerts.seconds.min(Alerts::LONGEST);
         self.alerts.remind = self.alerts.remind.clamp(-1, 1440);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
         self.scroll.repair();
@@ -539,11 +617,11 @@ mod tests {
     fn start_folders_are_backward_compatible() {
         let mut c = Config::parse("[bar]\nstart_pins=['a','b']");
         assert!(c.bar.start_folders.is_empty());
-        c.general.language = Lang::Ru;
+        c.general.language = "ru".into();
         c.bar.start_folders.insert("a".into(), "Игры".into());
         let loaded = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert_eq!(loaded.bar.start_pins, Some(vec!["a".into(), "b".into()]));
-        assert_eq!(loaded.general.language, Lang::Ru);
+        assert_eq!(loaded.general.language, "ru");
         assert_eq!(loaded.bar.start_folders["a"], "Игры");
     }
     #[test]
@@ -557,13 +635,54 @@ mod tests {
         assert_eq!(WeatherCfg::default().spot(), None);
     }
     #[test]
+    fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
+        let mut c = Config::parse("[bar]\nmagnify = false");
+        assert!(!c.bar.middle_click_closes);
+        c.bar.middle_click_closes = true;
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert!(saved.bar.middle_click_closes);
+        assert!(!saved.bar.magnify);
+    }
+
+    #[test]
     fn round_trip() {
         let mut c = Config::default();
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
         c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         c.scroll.change(Some("C:\\a b\\x.exe"), |f| f.reverse = true);
+        assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
+        c.bar.floating_panels = true;
+        assert!(!c.bar.order.contains(&Island::ShowDesktop));
+        c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
+        let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");
+        assert!(c.bar.tray_pins.is_empty() && !c.bar.order.contains(&Island::Tray));
+        c.bar.toggle_tray_pin("app:chat:1");
+        c.bar.toggle_tray_pin("guid:2222");
+        assert_eq!(c.bar.tray_pins, ["app:chat:1", "guid:2222"]);
+        assert!(c.bar.order.windows(2).any(|pair| pair == [Island::Tray, Island::Status]));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.toggle_tray_pin("app:chat:1");
+        assert_eq!(c.bar.tray_pins, ["guid:2222"]);
+        c.bar.order.rotate_left(1);
+        c.bar.toggle_tray_pin("guid:2222");
+        c.bar.toggle_tray_pin("app:chat:1");
+        assert_eq!(c.bar.order.last(), Some(&Island::Tray));
+        assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn languages_round_trip() {
+        for lang in ["auto", "en", "pl", "ru"] {
+            let c = Config::parse(&format!("[general]\nlanguage = \"{lang}\"\n"));
+            assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+            assert_eq!(c.general.language, lang);
+        }
+        assert_eq!(Config::parse("[general]\nlanguage = \"unknown\"\n").general.language, "auto");
     }
     #[test]
     fn a_new_bar_has_the_apps_then_the_song_then_the_status() {
@@ -617,7 +736,9 @@ mod tests {
     }
     #[test]
     fn values_are_clamped() {
-        let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
-        assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
+        let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 90000\n");
+        assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", Alerts::LONGEST));
+        assert!(Config::parse("[alerts]\nseconds = 0\n").alerts.time().is_none());
+        assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
 }

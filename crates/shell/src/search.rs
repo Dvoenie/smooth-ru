@@ -137,15 +137,13 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         return vec![];
     }
     let mut v = vec![];
-    if let Some(x) = calc::eval(q) {
+    if let Some(x) = calc::eval(q, smooth_platform::util::decimal_comma()) {
         let s = calc::show(x);
         v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
-    if words.len() > 1 && ["timer", "minutnik", "таймер"].contains(&words[0].to_lowercase().as_str()) {
-        if let Some(s) = quickadd::duration(&words[1..].join(" ")) {
-            v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::date::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
-        }
+    if let Some(s) = quickadd::timer(q) {
+        v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
     }
     let low: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
     let first: Vec<&str> = low.iter().map(String::as_str).collect();
@@ -161,7 +159,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         _ => 0,
     };
     if let Some(s) = quickadd::until(&words[wait..].join(" "), st.now).filter(|_| wait > 0) {
-        v.push(hit(&format!("{} {} {}", tr("Shut down"), tr("in"), smooth_core::date::exact(s)), "", IconRef::Glyph(g::POWER), tr("Command"), Act::Later(s), 990));
+        v.push(hit(&format!("{} {}", tr("Shut down"), tr("in {}").replace("{}", &smooth_core::i18n::exact(s))), "", IconRef::Glyph(g::POWER), tr("Command"), Act::Later(s), 990));
     }
     if let Some((name, url)) = search::shortcut(q) {
         v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
@@ -173,7 +171,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, &a.id, s + known));
         }
     }
-    let commands: [(&'static str, char, Act); 16] = [
+    let commands: [(&'static str, char, Act); 17] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
@@ -189,6 +187,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
         ("Alarms", g::BELL, Act::Open(What::Widget(Island::Alarms))),
         ("Shut down timer", g::CLOCK, Act::Open(What::Widget(Island::Shutdown))),
+        ("Device charge", g::HEADPHONES, Act::Open(What::Widget(Island::Charge))),
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
     for (name, glyph, act) in commands {
@@ -217,7 +216,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     }
     if st.cfg.search.web {
         let e = st.cfg.search.engine;
-        v.push(hit(q, &format!("{} {}", tr("Search with"), e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(e.url(q)), 40));
+        v.push(hit(q, &tr("Search with {}").replace("{}", e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(e.url(q)), 40));
     }
     sort(&mut v);
     v
@@ -239,7 +238,7 @@ pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
 mod tests {
     use super::*;
     fn state() -> State {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
@@ -255,6 +254,8 @@ mod tests {
         assert_eq!(first("alarm 7:30 gym"), "Alarm 7:30");
         assert_eq!(first("shut down 30"), "Shut down in 30m");
         assert_eq!(first("shutdown 1h 30m"), "Shut down in 1h 30m");
+        assert_eq!(first("таймер 10"), "Timer 10m");
+        assert_eq!(first("таймер 1ч 30м"), "Timer 1h 30m");
         assert_eq!(first("yt lofi beats"), "YouTube: lofi beats");
         assert_eq!(first("rust-lang.org"), "rust-lang.org");
         assert_eq!(first("shut"), "Shut down");

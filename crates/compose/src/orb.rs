@@ -1,4 +1,3 @@
-use crate::effect::Effect;
 use crate::gfx::{Gfx, Layer};
 use crate::glass::drive;
 use crate::painter::{Painter, Step};
@@ -10,7 +9,6 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::Instant;
 use windows::core::*;
-use windows::Graphics::Effects::IGraphicsEffectSource;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
 
@@ -145,8 +143,7 @@ impl Orb {
         let there = |into: f32, away: f32| format!("({into} * {size} * {} * p.moon + {} * (1 - p.moon))", FULL * scale, away * scale);
         bite.brush().StartAnimation(h!("Offset"), &expr(format!("Vector2({}, {})", there(INTO.0, AWAY.0), there(INTO.1, AWAY.1)))?)?;
 
-        let source = |name: &HSTRING| CompositionEffectSourceParameter::Create(name)?.cast::<IGraphicsEffectSource>();
-        let cut = c.CreateEffectFactory(&Effect::without(source(h!("disc"))?, source(h!("bite"))?))?.CreateBrush()?;
+        let cut = gfx.cutter(h!("disc"), h!("bite"))?.CreateBrush()?;
         cut.SetSourceParameter(h!("disc"), disc.brush())?;
         cut.SetSourceParameter(h!("bite"), bite.brush())?;
         let body = c.CreateSpriteVisual()?;

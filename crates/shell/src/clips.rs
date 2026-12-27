@@ -314,7 +314,7 @@ impl App {
             self.close(false);
         }
         let away = !self.motion.flight().is_zero();
-        let until = now + Duration::from_secs(self.st.cfg.alerts.seconds as u64) + self.motion.flight();
+        let until = now + self.st.cfg.alerts.brief() + self.motion.flight();
         self.st.shot = Some(Shot { id, until, away });
         self.flight = away.then(|| Flight { picture: b, at: self.pointer(), width: 230.0, fresh: true });
         self.dirty |= topic::PILL | topic::NOTES;

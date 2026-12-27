@@ -1,8 +1,10 @@
+use super::bar::Flow;
 use super::widgets::title;
 use crate::alarms::{session_name, MORE};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::alarm::{Alarm, WEEK, WEEKEND, WORKDAYS};
+use smooth_core::config::Island;
 use smooth_core::date::{countdown, minutes, span, Date, DAY};
 use smooth_core::i18n::{tr, weekday, weekday_short};
 use smooth_core::{rect, Rect};
@@ -59,7 +61,7 @@ pub fn draw(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let next = match (&st.snoozed, st.alarms.next(st.now)) {
         (Some(r), _) => tr("Snoozed until {}").replace("{}", &st.clock(minutes(r.at))),
-        (_, Some((at, _))) => format!("{} {}", tr("in"), span(at - st.now)),
+        (_, Some((at, _))) => tr("in {}").replace("{}", &span(at - st.now)),
         _ => String::new(),
     };
     title(ui, &mut a, tr("Alarms"), &next);
@@ -128,14 +130,14 @@ pub fn plan(ui: &mut Ui, mut a: Rect) {
     let mut q = card.inset(16.0, 0.0);
     let ring = q.cut_left(58.0);
     q.cut_left(16.0);
-    let left = st.later.as_ref().map(|l| l.left().as_secs_f32().ceil());
-    let share = st.later.as_ref().zip(left).map_or(0.0, |(l, s)| s / l.total.max(1) as f32);
+    let left = st.later.as_ref().map(|l| l.secs());
+    let share = st.later.as_ref().zip(left).map_or(0.0, |(l, s)| s as f32 / l.total.max(1) as f32);
     ui.p.ring(ring.cx(), ring.cy(), 26.0, 5.0, share, if st.urgent() { c.warn } else { c.accent }, c.track);
     ui.p.icon(glyph(st.later_act), ring, 18.0, if left.is_some() { c.text } else { c.faint });
     match left {
         Some(s) => {
-            let at = format!("{} {}", tr("at"), st.clock(minutes(smooth_platform::util::local_now() + s as i64)));
-            ui.text(&countdown(s as i64), rect(q.x, q.cy() - 26.0, q.w, 32.0), 27.0, 600, c.text);
+            let at = format!("{} {}", tr("at"), st.clock(minutes(smooth_platform::util::local_now() + s)));
+            ui.text(&countdown(s), rect(q.x, q.cy() - 26.0, q.w, 32.0), 27.0, 600, c.text);
             ui.text(&at, rect(q.x, q.cy() + 7.0, q.w, 18.0), 12.5, 400, c.dim);
         }
         None => ui.text(tr("Not planned"), rect(q.x, q.cy() - 16.0, q.w, 32.0), 17.0, 600, c.text),
@@ -157,4 +159,78 @@ pub fn glyph(s: Session) -> char {
         Session::Sleep => g::MOON,
         _ => g::POWER,
     }
+}
+
+pub(super) fn clocks(f: &mut Flow, st: &State, i: Island) {
+    let c = f.c;
+    let (glyph, text, busy) = match i {
+        Island::Alarms => (g::BELL, when(st), st.ring.is_some()),
+        _ => (glyph(st.later_act), st.later.as_ref().map(|l| span(l.secs())), st.later.as_ref().is_some_and(|l| l.warned)),
+    };
+    let ink = if busy { c.warn } else { c.dim };
+    let edge = (f.h - 17.0) / 2.0;
+    f.gap(edge);
+    f.icon(glyph, 15.0, ink);
+    match text {
+        Some(t) => {
+            f.gap(7.0);
+            f.text(&t, 13.0, 600, c.text);
+            f.gap(14.0);
+        }
+        None => f.gap(edge),
+    }
+}
+pub struct Call {
+    pub title: String,
+    pub sub: String,
+    widest: String,
+    pub buttons: [(String, Act); 2],
+}
+pub fn call(st: &State) -> Option<Call> {
+    if let Some(r) = &st.ring {
+        let title = if r.label.is_empty() { tr("Alarm").to_string() } else { r.label.clone() };
+        let at = st.clock(minutes(r.at));
+        return Some(Call { title, sub: at.clone(), widest: at, buttons: [(tr("Snooze").into(), Act::RingSnooze), (tr("Stop").into(), Act::RingStop)] });
+    }
+    let l = st.later.as_ref().filter(|l| l.warned)?;
+    let title = match st.later_act {
+        Session::Restart => tr("Restarting soon"),
+        Session::Sleep => tr("Going to sleep soon"),
+        _ => tr("Shutting down soon"),
+    };
+    let sub = |s: i64| tr("in {}").replace("{}", &countdown(s));
+    let left = l.secs();
+    let more = format!("+{} {}", crate::alarms::MORE, tr("min"));
+    Some(Call { title: title.into(), sub: sub(left), widest: sub(600), buttons: [(more, Act::LaterMore), (tr("Cancel").into(), Act::LaterStop)] })
+}
+pub fn call_mark(ui: &mut Ui, r: Rect) {
+    let (st, c, q) = (ui.st, ui.c, r.center(34.0, 34.0));
+    if st.ring.is_some() {
+        ui.p.fill(q, 17.0, c.accent);
+        ui.p.icon(g::BELL, q, 16.0, c.on_accent);
+    } else if let Some(l) = &st.later {
+        let share = l.left().as_secs_f32() / crate::alarms::NOTICE.as_secs_f32();
+        ui.p.ring(q.cx(), q.cy(), 15.0, 3.0, share, c.warn, c.track);
+        ui.p.icon(glyph(st.later_act), q, 13.0, c.text);
+    }
+}
+pub(super) fn urgent(f: &mut Flow, x: Call) {
+    let c = f.c;
+    f.gap(15.0);
+    f.add(34.0, call_mark);
+    f.gap(13.0);
+    let w = f.sh.measure(&x.title, 13.5, 600, None).0.max(f.sh.measure(&x.widest, 12.5, 400, None).0).clamp(70.0, 240.0).ceil() + 2.0;
+    f.add(w, |ui, r| {
+        ui.text(&x.title, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
+        ui.text(&x.sub, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+    });
+    f.gap(16.0);
+    for ((label, act), kind) in x.buttons.into_iter().zip([Kind::Normal, Kind::Primary]) {
+        let w = f.sh.measure(&label, 13.0, 600, None).0.ceil() + 28.0;
+        f.add(w, |ui, r| {
+            ui.button(r.center(w, 34.0), None, &label, kind, act);
+        });
+        f.gap(8.0);
+    }
+    f.gap(6.0);
 }

@@ -5,8 +5,11 @@
 pub mod agents;
 pub mod apps;
 pub mod audio;
+pub mod bluetooth;
+pub mod charge;
 pub mod clipboard;
 pub mod files;
+pub mod hid;
 pub mod image;
 pub mod index;
 pub mod keys;

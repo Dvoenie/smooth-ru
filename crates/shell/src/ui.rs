@@ -11,6 +11,7 @@ pub mod g {
     pub const SETTINGS: char = '\u{E713}';
     pub const MOUSE: char = '\u{E962}';
     pub const SEARCH: char = '\u{E721}';
+    pub const REFRESH: char = '\u{E72C}';
     pub const WIFI: [char; 5] = ['\u{EB5E}', '\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
     pub const ETHERNET: char = '\u{E839}';
     pub const OFFLINE: char = '\u{F384}';
@@ -38,6 +39,7 @@ pub mod g {
     pub const RIGHT: char = '\u{E76C}';
     pub const LEFT: char = '\u{E76B}';
     pub const DOWN: char = '\u{E70D}';
+    pub const UP: char = '\u{E70E}';
     pub const BACK: char = '\u{E72B}';
     pub const FOLDER: char = '\u{E8B7}';
     pub const FILE: char = '\u{E8A5}';
@@ -57,6 +59,8 @@ pub mod g {
     pub const NETWORK: char = '\u{E968}';
     pub const HEADPHONES: char = '\u{E7F6}';
     pub const SPEAKER: char = '\u{E7F5}';
+    pub const GAMEPAD: char = '\u{E7FC}';
+    pub const DEVICE: char = '\u{E957}';
     pub const KEYBOARD: char = '\u{E765}';
     pub const PERSON: char = '\u{E77B}';
     pub const BRUSH: char = '\u{E771}';
@@ -174,6 +178,7 @@ pub struct Out {
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
     pub skies: Vec<(Rect, Color, Sky)>,
+    pub glows: Vec<(Rect, Color)>,
     pub chosen: Option<(Rect, f32, Color)>,
     pub thumbs: Vec<(isize, Rect)>,
     /// Text too long for its place: it scrolls by.
@@ -185,6 +190,10 @@ impl Out {
     pub fn list(&self) -> Option<Tab> {
         self.rows.as_ref().map(|r| r.list)
     }
+}
+
+fn filled(r: Rect, value: f32) -> Rect {
+    rect(r.x, r.y, (r.w * value.min(1.0)).max(r.h), r.h)
 }
 
 pub struct Ui<'a, 'p> {
@@ -296,7 +305,13 @@ impl<'a, 'p> Ui<'a, 'p> {
         let q = r.h / 2.0;
         self.p.fill(r, q, self.c.track);
         if value > 0.0 {
-            self.p.fill(rect(r.x, r.y, (r.w * value.min(1.0)).max(r.h), r.h), q, color);
+            self.p.fill(filled(r, value), q, color);
+        }
+    }
+    pub fn charging_meter(&mut self, r: Rect, value: f32, color: Color) {
+        self.meter(r, value, color);
+        if value > 0.0 && self.st.look.animations {
+            self.out.glows.push((filled(r, value), color));
         }
     }
     /// A thick slider with an icon inside.
@@ -347,21 +362,29 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.glow = None;
         self.edit(a, f, placeholder, size);
     }
-    /// The text of a field, its selection and caret.
+    /// The text of a field, its selection, inline IME composition and caret.
     pub fn edit(&mut self, a: Rect, f: Field, placeholder: &str, size: f32) {
         let empty = Default::default();
         let t = self.st.drafts.get(&f).unwrap_or(&empty);
         let on = self.st.field == Some(f);
         let secret = f == Field::WifiPassword;
         let mask = |s: String| if secret { "•".repeat(s.chars().count()) } else { s };
-        let shown = mask(t.text.clone());
+        let shown = mask(if on { t.display_text() } else { t.text.clone() });
         if shown.is_empty() {
             self.text(placeholder, a, size, 400, self.c.faint);
         }
-        let x = |at: usize| self.p.measure(&mask(t.before(at)), size, 400);
-        let caret = x(t.caret);
-        let marked = t.selection();
-        let marked = (marked.0 != marked.1).then(|| (x(marked.0), x(marked.1)));
+        let x = |at: usize| {
+            let prefix: String = shown.chars().take(at).collect();
+            self.p.measure(&prefix, size, 400)
+        };
+        let caret = x(if on { t.display_caret() } else { t.caret });
+        let preedit = on.then(|| t.preedit_range()).flatten().map(|(l, r)| (x(l), x(r)));
+        let marked = if preedit.is_some() {
+            None
+        } else {
+            let m = t.selection();
+            (m.0 != m.1).then(|| (x(m.0), x(m.1)))
+        };
         // Keep the caret in view.
         let shift = (caret - a.w + 4.0).max(0.0);
         self.out.edits.push((f, rect(a.x - shift, a.y, a.w + shift, a.h), size));
@@ -371,6 +394,10 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
         if !shown.is_empty() {
             self.text(&shown, rect(a.x - shift, a.y, a.w + shift + 1000.0, a.h), size, 400, self.c.text);
+        }
+        if let Some((l, r)) = preedit {
+            let y = a.cy() + size * 0.65;
+            self.p.fill(rect(a.x + l - shift, y, (r - l).max(2.0), 1.5), 0.75, self.c.accent.alpha(0.85));
         }
         self.p.unclip();
         if on {
@@ -500,7 +527,7 @@ pub fn bytes(n: u64) -> String {
         _ => (n / 1024.0, "KB"),
     };
     let s = if v >= 100.0 || u == "KB" { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {u}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s })
+    format!("{} {}", if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s }, smooth_core::i18n::tr(u))
 }
 
 #[cfg(test)]

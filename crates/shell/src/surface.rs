@@ -5,7 +5,7 @@ use crate::ui::{draw_sprite, Ctx, Drawn, Out, Rows, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::orb::Turn;
-use smooth_compose::parts::{glide, soft_edges, Blob, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, soft_edges, Blob, Caret, Frame, Glow, Lens, Marquee, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Orb, Pane, Preview, Shape};
 use smooth_core::color::{Color, Palette};
@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
+
+mod extras;
 
 /// What painting needs to know.
 #[derive(Clone, Copy)]
@@ -274,6 +276,13 @@ impl Body {
         a.SetDuration(smooth_compose::glass::span(Duration::from_millis(900)))?;
         self.thumb.StartAnimation(h!("Opacity"), &a)
     }
+    /// Begin where the page before this one had got to.
+    fn resume(&mut self, cx: &Cx, w: &What, at: f32) -> Result<()> {
+        self.scroll = at.clamp(0.0, self.limit());
+        self.paint(cx, w, false, None)?;
+        glide(&self.scroller, 0.0, -(self.scroll * cx.scale).round(), None)?;
+        self.mark(cx.scale, None)
+    }
 }
 
 /// A sprite on screen. A picture has two parts: the outer one glides to its place and grows under
@@ -313,6 +322,7 @@ pub struct Page {
     wave: Option<(Rect, Color, Wave)>,
     marquee: Option<(Rect, String, Marquee)>,
     skies: Vec<(Rect, Color, Orb)>,
+    glows: Vec<(Rect, Color, Glow)>,
     turns: Vec<Turn>,
     chosen: Option<(Color, Blob)>,
     sprites: HashMap<String, Live>,
@@ -346,6 +356,7 @@ impl Page {
             caret: None,
             wave: None,
             marquee: None,
+            glows: vec![],
             skies: vec![],
             turns: vec![],
             chosen: None,
@@ -537,6 +548,7 @@ impl Page {
                 }
             }
         }
+        self.glows(cx)?;
         self.skies(cx)?;
         match self.out.chosen {
             Some((r, q, col)) => {
@@ -576,59 +588,6 @@ impl Page {
                     self.drop_part(&c.visual);
                 }
             }
-        }
-        Ok(())
-    }
-
-    fn skies(&mut self, cx: &Cx) -> Result<()> {
-        let (k, kids) = (cx.scale, self.root.Children()?);
-        let mut old = std::mem::take(&mut self.skies).into_iter();
-        let mut turns = std::mem::take(&mut self.turns).into_iter();
-        for (r, col, sky) in self.out.skies.clone() {
-            let at = px(r, k);
-            let was = old.next();
-            let turn = was.as_ref().map(|(_, _, o)| o.turn()).or_else(|| turns.next());
-            let orb = match was {
-                Some((place, was, orb)) if place == at && !orb.stale() => {
-                    if was != col {
-                        orb.color(col)?;
-                    }
-                    orb
-                }
-                other => {
-                    if let Some((_, _, o)) = other {
-                        self.drop_part(&o.visual);
-                    }
-                    let orb = Orb::new(cx.gfx, (at.cx(), at.cy()), k, col, sky, turn)?;
-                    kids.InsertAtTop(&orb.visual)?;
-                    orb
-                }
-            };
-            orb.go(sky, cx.motion.dusk())?;
-            self.skies.push((at, col, orb));
-        }
-        for (_, _, o) in old {
-            self.drop_part(&o.visual);
-        }
-        Ok(())
-    }
-
-    fn previews(&mut self, cx: &Cx) -> Result<()> {
-        let (k, kids) = (cx.scale, self.root.Children()?);
-        let mut old = std::mem::take(&mut self.previews);
-        for (source, r) in &self.out.thumbs {
-            let at = px(*r, k);
-            if let Some(i) = old.iter().position(|p| p.suits(*source, at)) {
-                let mut p = old.remove(i);
-                p.go(at)?;
-                self.previews.push(p);
-            } else if let Ok(p) = Preview::new(cx.gfx, cx.win, *source, at, PICTURE_RADIUS * k) {
-                kids.InsertAtTop(&p.visual)?;
-                self.previews.push(p);
-            }
-        }
-        for p in old {
-            self.drop_part(&p.visual);
         }
         Ok(())
     }
@@ -1083,7 +1042,7 @@ impl Surface {
         let how = match change {
             views::Change::Content => Step::Swap,
             views::Change::Page => Step::Turn,
-            _ if sized && *what == What::Home || dirty & views::topic::TURN != 0 && views::turns(what) => Step::Blend,
+            _ if sized && *what == What::Home || dirty & views::topics(what) & views::topic::TURN != 0 => Step::Blend,
             _ if sized || other || dirty & views::topics(what) != 0 => Step::Paint,
             _ => Step::Stay,
         };
@@ -1107,7 +1066,11 @@ impl Surface {
         let again = |cx: &Cx, pane: &Pane, was: &Page| {
             let mut next = Page::new(cx, pane)?;
             next.turns = was.skies.iter().map(|s| s.2.turn()).collect();
-            next.paint(cx, &self.glass, &self.what, self.rect, false).map(|_| next)
+            next.paint(cx, &self.glass, &self.what, self.rect, false)?;
+            if let (Some(b), Some(old)) = (&mut next.body, &was.body) {
+                b.resume(cx, &self.what, old.scroll)?;
+            }
+            Ok::<_, Error>(next)
         };
         let page = again(cx, &self.glass.own, &self.page)?;
         let twin = cx.st.other.map(|_| again(&cx.other(), &self.glass.other, self.twin.as_ref().unwrap_or(&self.page))).transpose()?;

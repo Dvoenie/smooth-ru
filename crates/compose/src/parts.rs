@@ -270,6 +270,64 @@ impl Marquee {
     }
 }
 
+const HALO: f32 = 5.0;
+const HALO_STEPS: u8 = 10;
+const HALO_LIGHT: f32 = 0.026;
+const WAVE_LONG: f32 = 72.0;
+const WAVE_TIME: Duration = Duration::from_millis(2400);
+const WAVE_STOPS: usize = 16;
+const WAVE_WHITE: f32 = 0.5;
+const WAVE_LIGHT: f32 = 0.6;
+
+fn sine(at: f32) -> f32 {
+    0.5 - 0.5 * (at * std::f32::consts::TAU).cos()
+}
+
+pub struct Glow {
+    pub visual: SpriteVisual,
+    _light: Layer,
+    _mask: Layer,
+}
+impl Glow {
+    pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, col: Color) -> Result<Glow> {
+        let c = &gfx.compositor;
+        let r = r.inset(-HALO * scale, -HALO * scale);
+        let (w, h) = (r.w / scale, r.h / scale);
+        let waves = (w / WAVE_LONG).ceil() + 1.0;
+        let long = waves * WAVE_LONG;
+        let bright = col.mix(Color::WHITE, WAVE_WHITE);
+        let light = gfx.layer()?;
+        light.paint(long, h, scale, |p| {
+            let all = waves as usize * WAVE_STOPS;
+            let stops: Vec<_> = (0..=all).map(|i| (i as f32 / all as f32, bright.alpha(WAVE_LIGHT * sine(i as f32 / WAVE_STOPS as f32)))).collect();
+            p.fill_gradient(p.area(), 0.0, &stops, true)
+        })?;
+        let mask = gfx.layer()?;
+        mask.paint(w, h, scale, |p| {
+            for i in 0..HALO_STEPS {
+                let a = p.area().inset(HALO * f32::from(i) / f32::from(HALO_STEPS), HALO * f32::from(i) / f32::from(HALO_STEPS));
+                p.fill(a, a.h / 2.0, Color::WHITE.alpha(HALO_LIGHT));
+            }
+            let a = p.area().inset(HALO, HALO);
+            p.fill(a, a.h / 2.0, Color::WHITE)
+        })?;
+        let b = c.CreateMaskBrush()?;
+        b.SetSource(light.brush())?;
+        b.SetMask(mask.brush())?;
+        let visual = c.CreateSpriteVisual()?;
+        visual.SetSize(v2(r.w, r.h))?;
+        visual.SetOffset(v3(r.x, r.y))?;
+        visual.SetBrush(&b)?;
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        a.InsertKeyFrame(0.0, -WAVE_LONG * scale)?;
+        a.InsertKeyFrameWithEasingFunction(1.0, 0.0, &c.CreateLinearEasingFunction()?)?;
+        a.SetDuration(span(WAVE_TIME))?;
+        a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        light.brush().StartAnimation(h!("Offset.X"), &a)?;
+        Ok(Glow { visual, _light: light, _mask: mask })
+    }
+}
+
 /// Let a strip of scrolled content fade out at the edges of its view instead of being cut off.
 /// `scroller` moves the strips and is as high as all of them together, `view` is the height that shows.
 pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, view: f32, soft: f32) -> Result<()> {
