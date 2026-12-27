@@ -470,13 +470,26 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
+        let frame = Instant::now();
+        let mut next = None;
+        if let Some(grid) = &mut self.st.pin_motion {
+            if grid.moving {
+                self.dirty |= topic::SEARCH;
+                grid.moving = grid.active(frame);
+                if grid.moving {
+                    next = Some(frame + Duration::from_millis(12));
+                }
+            }
+            if !grid.moving && !matches!(self.grab, crate::input::Grab::Folder { .. }) {
+                self.st.pin_motion = None;
+            }
+        }
         if self.dirty != 0 {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
         }
         let now = Instant::now();
-        let mut next = None::<Instant>;
         for s in &mut self.screens {
             if let Some(t) = s.tick(now) {
                 next = Some(next.map_or(t, |n| n.min(t)));
@@ -1366,6 +1379,7 @@ impl App {
         (self.hover, self.pointer, self.focus, self.switch_cursor) = (None, None, None, None);
         self.grab = crate::input::Grab::None;
         self.st.folder_drag = None;
+        self.st.pin_motion = None;
         self.gfx.recover();
         let built = self.build().is_ok();
         if let Some(w) = self.shown.window.as_mut().filter(|w| !self.screens.iter().any(|s| s.m.id == w.monitor)) {
@@ -1857,6 +1871,7 @@ impl App {
                 self.st.files_found = 0;
                 self.st.start_folder = None;
                 self.st.folder_drag = None;
+                self.st.pin_motion = None;
                 self.st.folder_edit = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);

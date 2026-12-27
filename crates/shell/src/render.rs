@@ -285,6 +285,10 @@ fn pick(st: &mut State, name: &str, screen: (f32, f32)) -> Option<Vec<What>> {
             for id in st.taskbar_pins.iter().take(2) {
                 st.cfg.bar.start_folders.insert(id.clone(), "Работа".to_owned());
             }
+            st.pin_motion = crate::views::start::PinMotion::begin(st, "Работа", (0.0, 0.0), 604.0);
+            if let Some(m) = &mut st.pin_motion {
+                m.aim(Some(2), Some((172.0, 19.0)), None, Instant::now());
+            }
             st.folder_drag = Some(("Работа".to_string(), 2));
             What::Start
         }

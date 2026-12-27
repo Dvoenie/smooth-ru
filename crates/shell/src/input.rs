@@ -146,6 +146,8 @@ impl App {
                     (_, Some(name)) if far > APP_DRAG && matches!(place, Place::Body(_)) && self.panel() == Some(&What::Start) => {
                         let (slot, place) = (*slot, *place);
                         let count = crate::views::start::folder_slots(&self.st);
+                        let Some((area, offset)) = self.screens[n].surface(slot).and_then(|s| s.page.viewport()) else { return };
+                        self.st.pin_motion = crate::views::start::PinMotion::begin(&self.st, &name, (*px, *py + offset), area.w);
                         self.hide_tip();
                         self.squeeze(n, slot, false);
                         self.feel(n, slot, place, None);
@@ -595,15 +597,18 @@ impl App {
             Grab::App(id, _) => self.drop_app(n, &id),
             Grab::Folder { .. } => {
                 self.cancel(Tick::FolderScroll);
+                let mut committed = None;
                 if let Some((name, to)) = self.st.folder_drag.take() {
                     self.dirty |= topic::VIEW;
                     if button == Button::Left && self.panel() == Some(&What::Start) && crate::views::start::folder_slots(&self.st) > 0 {
                         let pins = crate::views::start::pinned(&self.st);
                         if let Some(order) = smooth_core::start::move_folder(pins, &self.st.cfg.bar.start_folders, &name, to) {
+                            committed = Some(to);
                             self.set(|c| c.bar.start_pins = Some(order));
                         }
                     }
                 }
+                self.land_folder(committed);
             }
             Grab::Island(..) => {
                 self.shown.held = None;
@@ -632,6 +637,7 @@ impl App {
             Grab::Folder { .. } => {
                 self.cancel(Tick::FolderScroll);
                 self.st.folder_drag = None;
+                self.land_folder(None);
                 self.dirty |= topic::VIEW;
             }
             Grab::App(id, win) => {
@@ -715,13 +721,25 @@ impl App {
         Some((at, crate::views::start::edge_scroll(*count, area.h, y - area.y, offset)))
     }
 
+    fn land_folder(&mut self, to: Option<usize>) {
+        if let Some(m) = &mut self.st.pin_motion {
+            m.aim(to, None, self.motion.follow(), Instant::now());
+            self.dirty |= topic::SEARCH;
+        }
+    }
+
     fn drag_folder(&mut self, n: usize, x: f32, y: f32) {
-        let Grab::Folder { name, .. } = &self.grab else { return };
+        let Grab::Folder { name, slot, .. } = &self.grab else { return };
         let dest = self.folder_destination(n, x, y);
         let target = dest.map(|(i, _)| i);
+        if let Some(m) = &mut self.st.pin_motion {
+            let offset = self.screens[n].surface(*slot).and_then(|s| s.page.viewport()).map_or(0.0, |(_, scroll)| scroll);
+            m.aim(target, target.map(|_| (x, y + offset)), self.motion.follow(), Instant::now());
+            self.dirty |= topic::SEARCH;
+        }
         if target != self.st.folder_drag.as_ref().map(|(_, i)| *i) {
             self.st.folder_drag = target.map(|i| (name.clone(), i));
-            self.dirty |= topic::VIEW;
+            self.dirty |= topic::SEARCH;
         }
         if dest.is_some_and(|(_, by)| by != 0.0) {
             self.after(Tick::FolderScroll, 170);

@@ -4,6 +4,73 @@ use crate::ui::*;
 use smooth_core::i18n::tr;
 use smooth_core::start::{grouped, Pin};
 use smooth_core::{rect, Rect};
+use smooth_motion::{Animated, Spring};
+use std::time::Instant;
+
+/// Positions follow the preview order. Keep the grab point fixed relative to
+/// the pointer even when scrolling brings a different row underneath it.
+pub struct PinMotion {
+    cells: Vec<(Animated, Animated)>,
+    origin: usize,
+    held: usize,
+    press: (f32, f32),
+    width: f32,
+    lift: Animated,
+    pub moving: bool,
+}
+
+impl PinMotion {
+    fn cell(i: usize, width: f32) -> (f32, f32) {
+        ((i % COLS) as f32 * width, (i / COLS) as f32 * TILE)
+    }
+
+    pub fn begin(st: &State, name: &str, press: (f32, f32), width: f32) -> Option<Self> {
+        let pins = tiles(st);
+        let origin = pins.iter().position(|p| matches!(p, Pin::Folder(n,_) if n == name))?;
+        Some(Self::new(pins.len(), origin, press, width))
+    }
+    fn new(count: usize, origin: usize, press: (f32, f32), width: f32) -> Self {
+        let width = width / COLS as f32;
+        let cells = (0..count)
+            .map(|i| {
+                let (x, y) = Self::cell(i, width);
+                (Animated::new(x), Animated::new(y))
+            })
+            .collect();
+        Self { cells, origin, held: origin, press, width, lift: Animated::new(0.0), moving: false }
+    }
+
+    pub fn active(&self, now: Instant) -> bool {
+        !self.lift.settled(now) || self.cells.iter().any(|(x, y)| !x.settled(now) || !y.settled(now))
+    }
+
+    pub fn aim(&mut self, to: Option<usize>, pointer: Option<(f32, f32)>, spring: Option<Spring>, now: Instant) {
+        let lift = if pointer.is_some() { 1.0 } else { 0.0 };
+        if self.lift.target() != lift {
+            self.lift.go(now, lift, spring);
+            self.moving |= spring.is_some();
+        }
+        let to = to.unwrap_or(self.origin);
+        let from = self.held;
+        smooth_core::layout::move_item(&mut self.cells, from, to);
+        self.held = to;
+        for i in from.min(to)..=from.max(to) {
+            let (x, y) = &mut self.cells[i];
+            if i == to {
+                if let Some((px, py)) = pointer {
+                    let (left, top) = Self::cell(self.origin, self.width);
+                    x.set(left + px - self.press.0);
+                    y.set(top + py - self.press.1);
+                    continue;
+                }
+            }
+            let (left, top) = Self::cell(i, self.width);
+            x.go(now, left, spring);
+            y.go(now, top, spring);
+            self.moving |= spring.is_some();
+        }
+    }
+}
 
 const PAD: f32 = 18.0;
 const COLS: usize = 6;
@@ -180,19 +247,23 @@ fn tile(ui: &mut Ui, r: Rect, id: &str) {
     ui.center(&name, rect(q.x + 5.0, q.bottom() - 28.0, q.w - 10.0, 20.0), 12.0, 400, ui.c.text);
 }
 
-fn folder_tile(ui: &mut Ui, r: Rect, name: &str, ids: &[String]) {
+fn folder_spot(ui: &mut Ui, r: Rect, name: &str) {
     let q = r.inset(4.0, 3.0);
     if ui.st.folder_edit.is_some() {
         ui.spot(q, name, 16.0, Act::PickFolder(name.into())).tip = Some(name.into());
     } else {
-        if ui.st.folder_drag.as_ref().is_some_and(|(n, _)| n == name) {
-            ui.p.fill(q, 16.0, ui.c.accent.alpha(0.14));
-            ui.p.stroke(q, 16.0, 1.5, ui.c.accent);
-        }
         let s = ui.spot(q, name, 16.0, Act::StartFolder(Some(name.into())));
         s.drag = Some(name.into());
         s.alt = Act::Open(What::Menu(Menu::StartFolder(name.into())));
         s.tip = Some(name.into());
+    }
+}
+fn folder_tile(ui: &mut Ui, r: Rect, name: &str, ids: &[String], lift: f32) {
+    let q = r.inset(4.0, 3.0);
+    if lift > 0.0 {
+        let card = q.inset(-2.0 * lift, -2.0 * lift);
+        ui.p.fill(card, 16.0, ui.c.solid.mix(ui.c.accent, 0.12).alpha(0.96 * lift));
+        ui.p.stroke(card, 16.0, 1.5, ui.c.accent.alpha(0.8 * lift));
     }
     let box_r = rect(q.cx() - 23.0, q.y + 9.0, 46.0, 46.0);
     ui.p.fill(box_r, 11.0, ui.c.accent.alpha(0.20));
@@ -226,11 +297,37 @@ pub fn body(ui: &mut Ui) {
     if pins.is_empty() && root(st) {
         ui.text(tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, c.faint);
     }
-    for row in pins.chunks(COLS) {
-        for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
+    let motion = st.pin_motion.as_ref().filter(|m| root(st) && m.cells.len() == pins.len());
+    let now = Instant::now();
+    let mut lifted = None;
+    let top = a.y;
+    for (row_index, row) in pins.chunks(COLS).enumerate() {
+        for (col, (id, mut r)) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)).enumerate() {
+            if let Some(m) = motion {
+                let i = row_index * COLS + col;
+                let (x, y) = &m.cells[i];
+                let slot = r;
+                r.x = a.x + x.value(now);
+                r.y = top + y.value(now);
+                if i == m.held {
+                    if let Pin::Folder(name, ids) = id {
+                        if st.folder_drag.is_some() {
+                            let q = slot.inset(4.0, 3.0);
+                            ui.p.fill(q, 16.0, c.accent.alpha(0.09));
+                            ui.p.stroke(q, 16.0, 1.0, c.accent.alpha(0.5));
+                        }
+                        folder_spot(ui, r, name);
+                        lifted = Some((r, name, ids, m.lift.value(now).clamp(0.0, 1.0)));
+                        continue;
+                    }
+                }
+            }
             match id {
                 Pin::App(id) => tile(ui, r, id),
-                Pin::Folder(name, ids) => folder_tile(ui, r, name, ids),
+                Pin::Folder(name, ids) => {
+                    folder_spot(ui, r, name);
+                    folder_tile(ui, r, name, ids, 0.0);
+                }
             }
         }
     }
@@ -255,6 +352,9 @@ pub fn body(ui: &mut Ui) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
             tile(ui, r, &app.id);
         }
+    }
+    if let Some((r, name, ids, lift)) = lifted {
+        folder_tile(ui, r, name, ids, lift);
     }
 }
 
@@ -349,6 +449,40 @@ fn results(ui: &mut Ui, mut a: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn drag_preserves_grip_and_reverses_without_jumping() {
+        let mut m = PinMotion::new(8, 0, (15.0, 20.0), 600.0);
+        let t = Instant::now();
+        let spring = smooth_motion::Motion::default().follow();
+        m.aim(Some(2), Some((222.0, 25.0)), spring, t);
+        assert_eq!(m.cells[2].0.value(t), 207.0);
+        assert_eq!(m.cells[2].1.value(t), 5.0);
+        let mid = t + std::time::Duration::from_millis(55);
+        let before = m.cells[1].0.at(mid);
+        assert!(before.0 > 100.0 && before.0 < 200.0);
+        m.aim(None, None, spring, mid);
+        assert_eq!(m.cells[2].0.at(mid), before);
+        let end = mid + std::time::Duration::from_secs(2);
+        assert!(!m.active(end));
+        assert_eq!(m.cells[0].0.value(end), 0.0);
+        assert_eq!(m.cells[2].0.value(end), 200.0);
+    }
+
+    #[test]
+    fn drop_across_rows_follows_motion_preference() {
+        for spring in [None, smooth_motion::Motion::default().follow()] {
+            let mut m = PinMotion::new(8, 5, (530.0, 20.0), 600.0);
+            let t = Instant::now();
+            m.aim(Some(6), Some((52.0, 100.0)), spring, t);
+            m.aim(Some(6), None, spring, t);
+            assert_eq!(m.active(t), spring.is_some());
+            let end = t + std::time::Duration::from_secs(2);
+            assert_eq!(m.cells[6].0.value(end), 0.0);
+            assert_eq!(m.cells[6].1.value(end), TILE);
+            assert_eq!(m.cells[5].0.value(end), 500.0);
+        }
+    }
+
     #[test]
     fn drop_handles_rows_and_rejects_header_recent_files_and_edges() {
         assert_eq!(drop_at(8, 600.0, 1.0, HEADER), Some(0));

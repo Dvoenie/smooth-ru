@@ -489,6 +489,7 @@ pub struct State {
     pub start_folder: Option<String>,
     pub folder_edit: Option<FolderEdit>,
     /// The proposed tile position, only while dragging a Start folder.
+    pub pin_motion: Option<crate::views::start::PinMotion>,
     pub folder_drag: Option<(String, usize)>,
     pub preview_page: usize,
     pub preview_popup: bool,
@@ -620,6 +621,7 @@ impl State {
             tasks: vec![],
             start_folder: None,
             folder_edit: None,
+            pin_motion: None,
             folder_drag: None,
             preview_page: 0,
             preview_popup: false,
