@@ -1,4 +1,3 @@
-//! The first run: three short questions and nothing else.
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Edge, Hide, Theme};
@@ -50,7 +49,8 @@ pub fn draw(ui: &mut Ui, step: u8) {
             ui.text(tr("Place on the screen"), a.cut_top(26.0), 12.5, 600, c.dim);
             let e = st.cfg.bar.edge;
             let set = |e: Edge| Act::Set(Rc::new(move |c| c.bar.edge = e));
-            ui.segments(a.cut_top(42.0), &[(tr("Bottom").into(), e == Edge::Bottom, set(Edge::Bottom)), (tr("Top").into(), e == Edge::Top, set(Edge::Top))]);
+            let edges = [(tr("Bottom"), Edge::Bottom), (tr("Top"), Edge::Top), (tr("Left"), Edge::Left), (tr("Right"), Edge::Right)];
+            ui.segments(a.cut_top(42.0), &edges.map(|(name, to)| (name.into(), e == to, set(to))));
             if st.cfg.bar.hide == Hide::Always {
                 a.cut_top(10.0);
                 ui.para(tr("The bar hides while you do not use it. Touch this edge to bring it back."), a, 12.5, c.dim);

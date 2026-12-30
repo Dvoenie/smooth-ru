@@ -299,6 +299,7 @@ pub struct Map {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     pub files: usize,
+    pub drives: Vec<char>,
     pub reading: Option<char>,
 }
 pub enum Event {
@@ -556,7 +557,9 @@ impl Service {
         }
     }
     fn tell(&mut self) {
-        let s = Status { files: self.disks.values().map(|d| d.v.len()).sum(), reading: self.reading };
+        let mut drives: Vec<char> = self.disks.keys().copied().collect();
+        drives.sort_unstable();
+        let s = Status { files: self.disks.values().map(|d| d.v.len()).sum(), drives, reading: self.reading };
         if s != self.status {
             self.status = s.clone();
             (self.post)(Event::Status(s));
@@ -669,7 +672,7 @@ impl Service {
         if self.disks.is_empty() {
             return (self.post)(Event::NotReady(q.into()));
         }
-        let query = Query::new(q);
+        let query = Query::new(q, now(), crate::util::to_local(now()) - now());
         let (mut all, mut count) = (vec![], 0);
         for d in self.disks.values_mut() {
             d.v.settle();
@@ -678,7 +681,7 @@ impl Service {
             count += n;
         }
         if go_on() {
-            all.sort_by_key(|f| std::cmp::Reverse((f.score, f.time)));
+            all.sort_by_key(|f| std::cmp::Reverse((f.rank, f.score, f.time)));
             all.truncate(MOST);
             (self.post)(Event::Found(q.into(), all, count));
         }

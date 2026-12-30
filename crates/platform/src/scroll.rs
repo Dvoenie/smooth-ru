@@ -1,10 +1,11 @@
+use crate::address::Reader;
 use smooth_core::config::{Feel, Scroll};
-use smooth_core::scroll::{Turn, Wheel};
+use smooth_core::scroll::{is_browser, Jump, Jumps, Turn, Wheel};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::os::windows::io::AsRawHandle;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use windows::core::{w, Owned, HSTRING};
 use windows::Win32::Foundation::*;
@@ -24,6 +25,8 @@ const KNOWN: Duration = Duration::from_secs(30);
 const MOST_KNOWN: usize = 64;
 const MEASURED: Duration = Duration::from_secs(10);
 const LINES: u32 = 3;
+const NOTCH: i32 = 120;
+const MIDDLE: f32 = 0.55;
 const HZ: u32 = 60;
 
 const PHASE: f64 = 0.75;
@@ -45,12 +48,20 @@ struct Hooked {
 struct Shared {
     run: Mutex<Run>,
     wake: Condvar,
+    pages: OnceLock<Reader>,
+}
+
+#[derive(Clone)]
+struct Program {
+    feel: Option<Arc<Feel>>,
+    browser: bool,
 }
 
 struct Run {
     conf: Arc<Scroll>,
-    known: HashMap<u32, (Option<Arc<Feel>>, Instant)>,
+    known: HashMap<u32, (Program, Instant)>,
     wheel: Wheel,
+    jumps: Jumps,
     pid: u32,
     feel: Arc<Feel>,
     monitor: isize,
@@ -81,6 +92,7 @@ pub fn start(c: &Scroll) {
         conf: Arc::new(c.clone()),
         known: HashMap::new(),
         wheel: Wheel::default(),
+        jumps: Jumps::default(),
         pid: 0,
         feel: Arc::new(c.feel.clone()),
         monitor: 0,
@@ -90,7 +102,7 @@ pub fn start(c: &Scroll) {
         trying: None,
         quit: false,
     };
-    let shared = Arc::new(Shared { run: Mutex::new(run), wake: Condvar::new() });
+    let shared = Arc::new(Shared { run: Mutex::new(run), wake: Condvar::new(), pages: OnceLock::new() });
     let s = shared.clone();
     match std::thread::Builder::new().name("wheel".into()).stack_size(512 * 1024).spawn(move || listen(s)) {
         Ok(thread) => *hooked = Some(Hooked { shared, thread }),
@@ -186,18 +198,23 @@ fn held(k: VIRTUAL_KEY) -> bool {
 fn meant_otherwise() -> bool {
     [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(held)
 }
-fn owner_at(p: POINT) -> u32 {
+fn owner_at(p: POINT) -> (HWND, u32) {
     let mut pid = 0;
     unsafe {
         let h = WindowFromPoint(p);
         let root = GetAncestor(h, GA_ROOT);
-        GetWindowThreadProcessId(if root.is_invalid() { h } else { root }, Some(&mut pid));
+        let h = if root.is_invalid() { h } else { root };
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        (h, pid)
     }
-    pid
+}
+fn beside(h: HWND, p: POINT) -> bool {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(h, &mut r) }.is_ok() && (p.x - r.left) as f32 > (r.right - r.left) as f32 * MIDDLE
 }
 fn owner_here() -> u32 {
     let mut p = POINT::default();
-    unsafe { GetCursorPos(&mut p) }.map_or(0, |_| owner_at(p))
+    unsafe { GetCursorPos(&mut p) }.map_or(0, |_| owner_at(p).1)
 }
 
 impl Shared {
@@ -213,12 +230,23 @@ impl Shared {
                     lock(&self.run).wheel.stop();
                     return false;
                 }
-                let pid = owner_at(m.pt);
+                let (h, pid) = owner_at(m.pt);
+                let Program { feel, browser } = lock(&self.run).program(pid);
+                let sideways = what == WM_MOUSEHWHEEL || held(VK_SHIFT);
+                let address = if browser && !sideways { self.pages.get_or_init(Reader::start).ask(h.0 as isize) } else { None };
                 let mut r = lock(&self.run);
-                let Some(feel) = r.feel_in(pid) else {
+                let Some(feel) = feel else {
                     r.wheel.stop();
                     return false;
                 };
+                if let Some(jump) = address.and_then(|a| r.jumps.turn(delta, beside(h, m.pt), &a, Instant::now())) {
+                    r.wheel.stop();
+                    drop(r);
+                    if jump == Jump::Now {
+                        send(if feel.reverse { -delta.signum() } else { delta.signum() } * NOTCH, 0);
+                    }
+                    return jump != Jump::Free;
+                }
                 if r.pid != pid {
                     r.wheel.stop();
                     r.pid = pid;
@@ -238,20 +266,23 @@ impl Shared {
 }
 
 impl Run {
-    fn feel_in(&mut self, pid: u32) -> Option<Arc<Feel>> {
+    fn program(&mut self, pid: u32) -> Program {
         if pid == std::process::id() {
-            return self.trying.clone();
+            return Program { feel: self.trying.clone(), browser: false };
         }
-        if let Some((f, _)) = self.known.get(&pid).filter(|k| k.1.elapsed() < KNOWN) {
-            return f.clone();
+        if let Some((p, _)) = self.known.get(&pid).filter(|k| k.1.elapsed() < KNOWN) {
+            return p.clone();
         }
         let other = pid != 0 && !crate::wins::elevated(pid);
-        let feel = other.then(|| crate::util::process_path(pid)).flatten().and_then(|p| self.conf.feel_in(&p).cloned()).map(Arc::new);
+        let path = other.then(|| crate::util::process_path(pid)).flatten();
+        let feel = path.as_ref().and_then(|p| self.conf.feel_in(p).cloned()).map(Arc::new);
+        let browser = feel.is_some() && path.is_some_and(|p| is_browser(&p));
+        let program = Program { feel, browser };
         if self.known.len() >= MOST_KNOWN {
             self.known.clear();
         }
-        self.known.insert(pid, (feel.clone(), Instant::now()));
-        feel
+        self.known.insert(pid, (program.clone(), Instant::now()));
+        program
     }
     fn measure(&mut self, p: POINT) {
         let m = unsafe { MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST) };
@@ -266,7 +297,7 @@ impl Run {
     }
 }
 
-fn refresh_rate(m: HMONITOR) -> Option<u32> {
+pub(crate) fn refresh_rate(m: HMONITOR) -> Option<u32> {
     unsafe {
         let mut i = MONITORINFOEXW::default();
         i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
@@ -325,14 +356,14 @@ fn send(up: i32, side: i32) {
 }
 
 #[derive(Default)]
-struct Pace {
+pub struct Pace {
     timer: Option<Owned<HANDLE>>,
     outputs: HashMap<isize, IDXGIOutput>,
     failed: Option<Instant>,
     last: Option<(isize, Instant)>,
 }
 impl Pace {
-    fn next(&mut self, monitor: isize, due: Instant, period: Duration, first: bool) -> bool {
+    pub fn next(&mut self, monitor: isize, due: Instant, period: Duration, first: bool) -> bool {
         for _ in 0..if first { 2 } else { 1 } {
             let Some(o) = self.output(monitor) else { break };
             if unsafe { o.WaitForVBlank() }.is_err() {

@@ -41,9 +41,12 @@ impl App {
     pub fn indexed(&mut self, e: Event) {
         let st = &mut self.st;
         match e {
-            Event::Found(q, files, count) if st.draft(Field::Search).trim() == q => {
+            Event::Found(q, files, count) if st.query() == q => {
                 let month_first = st.cfg.general.date == DateStyle::MonthDay;
-                let hits = files.iter().map(|f| crate::search::found(f, month_first)).collect();
+                let mut hits: Vec<_> = files.iter().map(|f| crate::search::found(f, month_first)).collect();
+                if smooth_core::sieve::read(&q, 0, 0).1.order != smooth_core::sieve::Order::Best {
+                    hits.iter_mut().for_each(|h| h.score = 0);
+                }
                 let waited = std::mem::take(&mut st.seeking);
                 st.files_found = count;
                 if crate::search::put_files(st, hits) || waited {
@@ -51,7 +54,8 @@ impl App {
                     self.dirty |= topic::SEARCH;
                 }
             }
-            Event::NotReady(q) => crate::jobs::files(&self.link, q),
+            Event::NotReady(q) if smooth_core::sieve::read(&q, 0, 0).1.active() => {}
+            Event::NotReady(q) => crate::jobs::files(&self.link, q, None),
             Event::Disks(d) if st.storage.open => {
                 st.stats.disks = d;
                 self.dirty |= topic::STORAGE;

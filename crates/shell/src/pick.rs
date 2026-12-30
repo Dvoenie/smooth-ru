@@ -1,4 +1,3 @@
-//! Picking a file, and picking a colour from the screen.
 use crate::jobs::{Link, Msg};
 use smooth_core::color::Color;
 use smooth_core::i18n::tr;
@@ -12,33 +11,59 @@ use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// Blocks, so call it on its own thread.
-pub fn file() -> Option<String> {
-    choose(tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), None)
-}
-
-pub fn batch(run: bool) -> Option<String> {
-    let title = if run { tr("Choose and run a Zapret .bat file") } else { tr("Choose a Zapret .bat file") };
-    choose(tr("Batch files (*.bat)"), w!("*.bat"), Some(title))
-}
-
-fn choose(label: &str, pattern: PCWSTR, title: Option<&str>) -> Option<String> {
+fn shown(kind: &GUID, only: Option<(&str, PCWSTR)>, suggest: PCWSTR, more: FILEOPENDIALOGOPTIONS, title: Option<&str>) -> Option<IFileDialog> {
     unsafe {
         CoUninitialize();
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
-        let name = HSTRING::from(label);
-        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: pattern }]).ok()?;
+        let d: IFileDialog = CoCreateInstance(kind, None, CLSCTX_ALL).ok()?;
+        if let Some((name, pattern)) = only {
+            let name = HSTRING::from(name);
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: pattern }]).ok()?;
+        }
+        if !suggest.is_null() {
+            d.SetFileName(suggest).ok()?;
+            d.SetDefaultExtension(w!("toml")).ok()?;
+        }
+        d.SetOptions(d.GetOptions().ok()? | more).ok()?;
         if let Some(title) = title {
             d.SetTitle(&HSTRING::from(title)).ok()?;
-            d.SetOptions(d.GetOptions().ok()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST).ok()?;
         }
         d.Show(None).ok()?;
-        d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
+        Some(d)
     }
 }
+fn path(i: IShellItem) -> Option<String> {
+    unsafe { i.GetDisplayName(SIGDN_FILESYSPATH) }.ok().map(smooth_platform::util::take)
+}
+fn ask(kind: &GUID, only: Option<(&str, PCWSTR)>, suggest: PCWSTR) -> Option<String> {
+    path(unsafe { shown(kind, only, suggest, Default::default(), None)?.GetResult() }.ok()?)
+}
+pub fn folder() -> Option<String> {
+    path(unsafe { shown(&FileOpenDialog, None, PCWSTR::null(), FOS_PICKFOLDERS, None)?.GetResult() }.ok()?)
+}
+pub fn files() -> Vec<String> {
+    let all = || unsafe { shown(&FileOpenDialog, None, PCWSTR::null(), FOS_ALLOWMULTISELECT, None)?.cast::<IFileOpenDialog>().ok()?.GetResults().ok() };
+    let Some(all) = all() else { return vec![] };
+    (0..unsafe { all.GetCount() }.unwrap_or(0)).filter_map(|i| path(unsafe { all.GetItemAt(i) }.ok()?)).collect()
+}
+pub fn batch(run: bool) -> Option<String> {
+    let title = if run { tr("Choose and run a Zapret .bat file") } else { tr("Choose a Zapret .bat file") };
+    path(unsafe { shown(&FileOpenDialog, Some((tr("Batch files (*.bat)"), w!("*.bat"))), PCWSTR::null(), FOS_FILEMUSTEXIST, Some(title))?.GetResult() }.ok()?)
+}
+pub fn picture() -> Option<String> {
+    ask(&FileOpenDialog, Some((tr("Picture"), w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"))), PCWSTR::null())
+}
+pub fn any() -> Option<String> {
+    ask(&FileOpenDialog, None, PCWSTR::null())
+}
+pub fn program() -> Option<String> {
+    ask(&FileOpenDialog, Some((tr("Programs"), w!("*.exe"))), PCWSTR::null())
+}
+pub fn settings(save: bool) -> Option<String> {
+    let (kind, suggest) = if save { (&FileSaveDialog, w!("Smooth.toml")) } else { (&FileOpenDialog, PCWSTR::null()) };
+    ask(kind, Some((tr("Settings"), w!("*.toml"))), suggest)
+}
 
-/// Where the pointer is while a colour is being picked: x above, y below.
 static AT: AtomicI64 = AtomicI64::new(0);
 static STATE: AtomicU8 = AtomicU8::new(IDLE);
 const IDLE: u8 = 0;
@@ -59,15 +84,12 @@ fn finish(state: u8) -> LRESULT {
     unsafe { PostQuitMessage(0) };
     LRESULT(1)
 }
-// Reading a pixel can take a whole frame, and every movement of the mouse waits for this
-// function. So it only writes down where the pointer is.
 unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 && STATE.load(SeqCst) == LOOKING {
             let p = (*(l.0 as *const MSLLHOOKSTRUCT)).pt;
             AT.store((p.x as i64) << 32 | p.y as u32 as i64, SeqCst);
             match w.0 as u32 {
-                // Both the press and the release are ours, so nothing under the pointer is clicked.
                 WM_LBUTTONDOWN | WM_RBUTTONDOWN => return LRESULT(1),
                 WM_LBUTTONUP => return finish(TAKEN),
                 WM_RBUTTONUP => return finish(DROPPED),
@@ -86,7 +108,6 @@ unsafe extern "system" fn keys(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
 }
 
-/// Follow the pointer until a click, Esc or the right button.
 pub fn colour(link: &Link) {
     if STATE.compare_exchange(IDLE, LOOKING, SeqCst, SeqCst).is_err() {
         return;
@@ -116,7 +137,6 @@ pub fn colour(link: &Link) {
                 link.send(Msg::Picked(None));
                 break;
             }
-            // What is under a resting pointer may change as well.
             let now = (under(x, y), x, y, state == TAKEN);
             if last != Some(now) {
                 last = Some(now);

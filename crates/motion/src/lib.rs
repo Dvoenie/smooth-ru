@@ -1,9 +1,5 @@
-//! Springs that can be interrupted at any moment without a jump, and the motion
-//! tokens the shell is built from. No OS code.
-
 use std::time::{Duration, Instant};
 
-/// A mass-1 spring. `omega` is the undamped angular frequency in rad/s, `zeta` the damping ratio.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spring {
     pub omega: f32,
@@ -15,13 +11,10 @@ impl Spring {
         Self { omega, zeta }
     }
 
-    /// What Windows calls the period of a spring animation. Despite the name it is not the time of
-    /// one oscillation but the inverse of the angular frequency (measured, not documented).
     pub fn period(&self) -> Duration {
         Duration::from_secs_f32(1.0 / self.omega)
     }
 
-    /// Position and velocity `t` seconds after starting at `x0` with velocity `v0`.
     pub fn sample(&self, x0: f32, v0: f32, target: f32, t: f32) -> (f32, f32) {
         let (w, z, d) = (self.omega, self.zeta, x0 - target);
         if t <= 0.0 {
@@ -49,7 +42,6 @@ impl Spring {
         (target + c1 * e1 + c2 * e2, c1 * r1 * e1 + c2 * r2 * e2)
     }
 
-    /// Time until the envelope is within `eps` of the travelled distance.
     pub fn settle(&self, eps: f32) -> f32 {
         let decay = if self.zeta <= 1.0 { self.zeta * self.omega } else { self.omega * (self.zeta - (self.zeta * self.zeta - 1.0).sqrt()) };
         -eps.ln() / decay
@@ -70,8 +62,6 @@ impl Spring {
     }
 }
 
-/// A value on a spring. Mirrors what the compositor runs, so a new target can start
-/// from the exact position and velocity on screen.
 #[derive(Clone, Copy, Debug)]
 pub struct Animated {
     pub spring: Spring,
@@ -107,7 +97,6 @@ impl Animated {
     pub fn value(&self, now: Instant) -> f32 {
         self.at(now).0
     }
-    /// How long until it is within `eps` of its target and stays there.
     pub fn left(&self, now: Instant, eps: f32) -> Duration {
         if self.settled(now) {
             return Duration::ZERO;
@@ -124,7 +113,6 @@ impl Animated {
     pub fn set(&mut self, value: f32) {
         *self = Self { target: value, from: value, velocity: 0.0, instant: true, ..*self };
     }
-    /// Head for `target`, keeping position and velocity. Returns the starting velocity.
     pub fn go(&mut self, now: Instant, target: f32, spring: Option<Spring>) -> f32 {
         let Some(spring) = spring else {
             self.set(target);
@@ -143,56 +131,54 @@ pub enum Style {
     Calm,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Speed {
-    Relaxed,
-    #[default]
-    Normal,
-    Snappy,
-}
-
-/// Every duration and spring in the shell comes from here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Motion {
     pub style: Style,
-    pub speed: Speed,
-    /// Windows' "Animation effects" is off: everything arrives at once.
+    pub rate: f32,
     pub reduced: bool,
 }
+impl Default for Motion {
+    fn default() -> Self {
+        Self { style: Style::default(), rate: 1.0, reduced: false }
+    }
+}
+
+const RATES: [f32; 5] = [0.5, 0.72, 1.0, 1.4, 3.0];
 
 impl Motion {
-    fn k(&self) -> f32 {
-        match self.speed {
-            Speed::Relaxed => 0.72,
-            Speed::Normal => 1.0,
-            Speed::Snappy => 1.4,
-        }
+    pub fn new(style: Style, place: f32, reduced: bool) -> Self {
+        let at = place.clamp(0.0, 1.0) * (RATES.len() - 1) as f32;
+        let i = (at as usize).min(RATES.len() - 2);
+        Self { style, rate: RATES[i] + (RATES[i + 1] - RATES[i]) * (at - i as f32), reduced: reduced || place >= 1.0 }
+    }
+    pub fn faster(self, by: f32) -> Self {
+        Self { rate: self.rate * by, ..self }
     }
     fn spring(&self, omega: f32, zeta: f32) -> Option<Spring> {
         if self.reduced {
             return None;
         }
         let zeta = if self.style == Style::Calm { 1.0 } else { zeta };
-        Some(Spring::new(omega * self.k(), zeta))
+        Some(Spring::new(omega * self.rate, zeta))
     }
     fn time(&self, ms: f32) -> Duration {
         if self.reduced {
             Duration::ZERO
         } else {
-            Duration::from_secs_f32(ms / 1000.0 / self.k())
+            Duration::from_secs_f32(ms / 1000.0 / self.rate)
         }
     }
-    /// The pill growing into a panel, an island opening.
     pub fn panel(&self) -> Option<Spring> {
         self.spring(15.0, 0.8)
     }
-    /// Shrinking back never overshoots: a bounce on the way out reads as a glitch.
     pub fn retreat(&self) -> Option<Spring> {
         self.spring(19.0, 1.0)
     }
-    /// Selection rings, dragged things finding their place, icon magnification.
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
+    }
+    pub fn coast(&self) -> Option<Spring> {
+        self.spring(8.5, 0.74)
     }
     pub fn glide(&self) -> Option<Spring> {
         self.spring(17.0, 1.0)
@@ -215,24 +201,24 @@ impl Motion {
     pub fn popover(&self) -> Duration {
         self.time(140.0)
     }
-    /// Coming over the edge of the screen. `near` is 1 at the pointer and falls to 0 far from it:
-    /// what is close swings the most, so the bar looks fullest where the pointer is.
     pub fn emerge(&self, near: f32) -> Option<Spring> {
         self.spring(23.0 + 4.0 * near, 0.84 - 0.14 * near)
     }
-    /// Going back over it.
     pub fn sink(&self) -> Option<Spring> {
-        self.spring(24.0, 1.0)
+        self.spring(18.0, 1.0)
     }
-    /// When the wave that starts at the pointer gets `far` away from it.
+    pub fn run_up(&self, near: f32) -> Option<f32> {
+        self.sink().filter(|_| self.style != Style::Calm).map(|s| s.omega * (0.36 + 0.22 * near))
+    }
+    pub fn sinking(&self) -> Duration {
+        self.time(260.0)
+    }
     pub fn wave(&self, far: f32) -> Duration {
         self.time((far / 8.0).clamp(0.0, 120.0))
     }
-    /// Something small that was let go, or has just appeared.
     pub fn bounce(&self) -> Option<Spring> {
         self.spring(25.0, 0.64)
     }
-    /// What hangs on the pointer swings back.
     pub fn swing(&self) -> Option<Spring> {
         self.spring(13.0, 0.64)
     }
@@ -242,7 +228,6 @@ impl Motion {
     pub fn dusk(&self) -> Option<Spring> {
         self.spring(10.0, 0.66)
     }
-    /// One hop of an icon, from the ground to the ground.
     pub fn hop(&self) -> Duration {
         if self.style == Style::Calm {
             Duration::ZERO
@@ -250,11 +235,9 @@ impl Motion {
             self.time(520.0)
         }
     }
-    /// Light spreading from a click.
     pub fn bloom(&self) -> Duration {
         self.time(420.0)
     }
-    /// A picture on its way across the screen; not at all for those who like it calm.
     pub fn flight(&self) -> Duration {
         if self.style == Style::Calm {
             Duration::ZERO
@@ -262,7 +245,9 @@ impl Motion {
             self.time(560.0)
         }
     }
-    /// Hover and press feedback drawn by the app itself.
+    pub fn genie(&self) -> Duration {
+        self.time(560.0)
+    }
     pub fn feedback(&self) -> Option<Spring> {
         self.spring(32.0, 1.0)
     }
@@ -304,6 +289,30 @@ mod tests {
     }
 
     #[test]
+    fn leaving_can_be_seen() {
+        for rate in [0.72, 1.0, 1.4] {
+            let m = Motion { rate, ..Default::default() };
+            let gone = |part: f32| m.sink().unwrap().sample(0.0, 0.0, 1.0, m.sinking().as_secs_f32() * part).0;
+            assert!(gone(0.2) < 0.4 && gone(1.0) > 0.9, "{rate}: {} {}", gone(0.2), gone(1.0));
+        }
+    }
+
+    #[test]
+    fn the_bar_lifts_a_little_and_leaves_as_soon_as_before() {
+        for rate in [0.72, 1.0, 1.4] {
+            let m = Motion { rate, ..Default::default() };
+            for (near, height) in [(0.0, 2.0..4.0), (1.0, 5.0..8.0)] {
+                let at = |part| m.sink().unwrap().sample(0.0, -76.0 * m.run_up(near).unwrap(), 76.0, m.sinking().as_secs_f32() * part);
+                assert!(height.contains(&-at(0.08).0), "{:?}", at(0.08));
+                assert!(at(0.25).1 > 0.0, "on its way after a quarter of the time");
+                assert!((0.9..=1.0).contains(&(at(1.0).0 / 76.0)));
+            }
+        }
+        for m in [Motion { reduced: true, ..Default::default() }, Motion { style: Style::Calm, ..Default::default() }] {
+            assert_eq!(m.run_up(1.0), None);
+        }
+    }
+    #[test]
     fn it_is_there_when_it_says_so() {
         let t0 = Instant::now();
         for z in [0.5, 0.78, 1.0, 1.6] {
@@ -341,6 +350,14 @@ mod tests {
         a.go(mid, 20.0, Some(Spring::new(19.0, 1.0)));
         let (x2, v2) = a.at(mid);
         assert!((x - x2).abs() < 1e-3 && (v - v2).abs() < 1e-2 && v > 0.0);
+    }
+
+    #[test]
+    fn a_place_is_a_speed_and_the_last_one_is_at_once() {
+        let at = |place| Motion::new(Style::Calm, place, false);
+        assert_eq!([0.25, 0.5, 0.75].map(|p| at(p).rate), [0.72, 1.0, 1.4]);
+        assert!((0..100).all(|i| at(i as f32 / 100.0).rate < at((i + 1) as f32 / 100.0).rate));
+        assert!(at(1.0).panel().is_none() && at(0.99).panel().is_some() && Motion::new(Style::Calm, 0.5, true).panel().is_none());
     }
 
     #[test]

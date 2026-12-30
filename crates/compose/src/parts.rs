@@ -1,14 +1,12 @@
-//! Small things that move on top of painted content. The compositor runs all of them; once
-//! started they cost the program nothing. Sizes are physical pixels.
 use crate::gfx::{Gfx, Layer};
-use crate::glass::{fade, go, put, span, ui_color};
+use crate::glass::{fade, go, put, single, span, ui_color};
 use crate::painter::TextStyle;
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
@@ -20,7 +18,6 @@ fn v3(x: f32, y: f32) -> Vector3 {
     Vector3 { X: x, Y: y, Z: 0.0 }
 }
 
-/// Move a visual to a place, on a spring or at once.
 pub fn glide(v: &impl Interface, x: f32, y: f32, on: Option<Spring>) -> Result<()> {
     let v: Visual = v.cast()?;
     match on {
@@ -36,17 +33,34 @@ pub fn glide(v: &impl Interface, x: f32, y: f32, on: Option<Spring>) -> Result<(
     }
 }
 
-/// A rounded outline or highlight that glides from place to place.
+pub fn push(v: &impl Interface, y: f32, speed: f32, s: Spring) -> Result<()> {
+    let v: CompositionObject = v.cast()?;
+    let a = v.Compositor()?.CreateSpringScalarAnimation()?;
+    a.SetDampingRatio(s.zeta)?;
+    a.SetPeriod(span(s.period()))?;
+    a.SetInitialVelocity(speed)?;
+    a.SetFinalValue(&single(y)?)?;
+    v.StartAnimation(h!("Offset.Y"), &a)
+}
+
+pub(crate) fn round_clip(c: &Compositor, r: Rect, radius: f32) -> Result<CompositionGeometricClip> {
+    let geo = c.CreateRoundedRectangleGeometry()?;
+    geo.SetOffset(v2(r.x, r.y))?;
+    geo.SetSize(v2(r.w, r.h))?;
+    let q = radius.min(r.w / 2.0).min(r.h / 2.0);
+    geo.SetCornerRadius(v2(q, q))?;
+    c.CreateGeometricClipWithGeometry(&geo)
+}
+
 pub struct Frame {
     pub visual: ShapeVisual,
     geo: CompositionRoundedRectangleGeometry,
     shape: CompositionSpriteShape,
     line: f32,
-    at: Cell<Option<Rect>>,
+    at: Cell<Option<(Rect, Option<Instant>)>>,
 }
 
 impl Frame {
-    /// `line`: thickness of the outline; 0 for a filled highlight.
     pub fn new(gfx: &Gfx, area: (f32, f32), line: f32, col: Color) -> Result<Frame> {
         let c = &gfx.compositor;
         let visual = c.CreateShapeVisual()?;
@@ -71,11 +85,17 @@ impl Frame {
         }
     }
     pub fn at(&self) -> Option<Rect> {
-        self.at.get()
+        self.at.get().filter(|a| a.1.is_none()).map(|a| a.0)
     }
-    /// Glides when it is already showing, otherwise appears in place.
+    pub fn seen(&self) -> Option<Rect> {
+        self.at.get().filter(|a| a.1.is_none_or(|end| Instant::now() < end)).map(|a| a.0)
+    }
     pub fn go(&self, r: Rect, radius: f32, on: Option<Spring>, time: Duration) -> Result<()> {
-        let was = self.at.replace(Some(r));
+        let (was, shown) = (self.seen(), self.at().is_some());
+        self.at.set(Some((r, None)));
+        if !shown {
+            fade(&self.visual, None, 1.0, time, Duration::ZERO)?;
+        }
         if was == Some(r) {
             return Ok(());
         }
@@ -91,9 +111,6 @@ impl Frame {
                 Self::parts(a).into_iter().try_for_each(|(n, v)| put(&self.geo, n, v))?;
             }
         }
-        if was.is_none() {
-            fade(&self.visual, None, 1.0, time, Duration::ZERO)?;
-        }
         Ok(())
     }
     fn shape_to(&self, a: Rect, on: Spring) -> Result<()> {
@@ -102,19 +119,24 @@ impl Frame {
     fn parts(a: Rect) -> [(&'static HSTRING, f32); 4] {
         [(h!("Offset.X"), a.x), (h!("Offset.Y"), a.y), (h!("Size.X"), a.w), (h!("Size.Y"), a.h)]
     }
-    /// Draw in by `by` under a finger, and out again with 0.
     pub fn squeeze(&self, by: f32, on: Option<Spring>) -> Result<()> {
         let i = self.line / 2.0 + by;
-        match (self.at.get(), on) {
+        match (self.at(), on) {
             (Some(r), Some(s)) => self.shape_to(r.inset(i, i), s),
             _ => Ok(()),
         }
     }
     pub fn hide(&self, time: Duration) -> Result<()> {
-        if self.at.take().is_some() {
-            fade(&self.visual, None, 0.0, time, Duration::ZERO)?;
+        self.hide_after(time, Duration::ZERO)
+    }
+    pub fn hide_after(&self, time: Duration, wait: Duration) -> Result<()> {
+        let Some((r, end)) = self.at.get() else { return Ok(()) };
+        let gone = Instant::now() + wait + time;
+        if end.is_some_and(|t| t <= gone) {
+            return Ok(());
         }
-        Ok(())
+        self.at.set(Some((r, Some(gone))));
+        fade(&self.visual, None, 0.0, time, wait)
     }
 }
 
@@ -171,7 +193,6 @@ impl Blob {
     }
 }
 
-/// Bars that dance to the music.
 pub struct Wave {
     pub visual: ShapeVisual,
     props: CompositionPropertySet,
@@ -179,22 +200,45 @@ pub struct Wave {
 }
 const BAR: [&HSTRING; 5] = [h!("a"), h!("b"), h!("c"), h!("d"), h!("e")];
 
+pub fn bars(w: f32, n: usize) -> (f32, f32) {
+    let step = w / n as f32;
+    (step, step * 0.62)
+}
+fn mix(i: usize, n: usize) -> (usize, usize, f32, f32) {
+    if n <= BAR.len() {
+        return (i, i, 0.0, 1.0);
+    }
+    let last = BAR.len() - 1;
+    let at = i as f32 / (n - 1) as f32 * last as f32;
+    let low = (at as usize).min(last - 1);
+    (low, low + 1, at - low as f32, UNEVEN[i % UNEVEN.len()])
+}
+pub fn height(levels: &[f32; 5], i: usize, n: usize) -> f32 {
+    let (a, b, t, share) = mix(i, n);
+    (levels[a] * (1.0 - t) + levels[b] * t) * share
+}
+const UNEVEN: [f32; 7] = [0.62, 1.0, 0.74, 0.5, 0.92, 0.68, 0.84];
+
 impl Wave {
-    pub fn new(gfx: &Gfx, r: Rect, col: Color) -> Result<Wave> {
+    pub fn new(gfx: &Gfx, r: Rect, col: Color, count: usize) -> Result<Wave> {
         let c = &gfx.compositor;
         let visual = c.CreateShapeVisual()?;
         visual.SetSize(v2(r.w, r.h))?;
         visual.SetOffset(v3(r.x, r.y))?;
         let props = c.CreatePropertySet()?;
-        let step = r.w / BAR.len() as f32;
-        let w = (step * 0.62).round().max(2.0);
+        let (step, w) = bars(r.w, count);
+        let w = w.round().max(2.0);
         let mut shapes = vec![];
-        for (i, n) in BAR.iter().enumerate() {
+        for n in BAR {
             props.InsertScalar(n, 0.0)?;
+        }
+        for i in 0..count {
+            let (a, b, t, share) = mix(i, count);
+            let level = if a == b { format!("p.{}", BAR[a]) } else { format!("Lerp(p.{}, p.{}, {t}) * {share}", BAR[a], BAR[b]) };
             let geo = c.CreateRoundedRectangleGeometry()?;
             geo.SetCornerRadius(v2(w / 2.0, w / 2.0))?;
             let x = (i as f32 * step + (step - w) / 2.0).round();
-            let tall = format!("({w} + ({} - {w}) * p.{n})", r.h);
+            let tall = format!("({w} + ({} - {w}) * {level})", r.h);
             for (name, e) in [(h!("Size"), format!("Vector2({w}, {tall})")), (h!("Offset"), format!("Vector2({x}, ({} - {tall}) / 2)", r.h))] {
                 let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(e))?;
                 e.SetReferenceParameter(h!("p"), &props)?;
@@ -212,7 +256,6 @@ impl Wave {
         let b = gfx.compositor.CreateColorBrushWithColor(ui_color(col))?;
         self.shapes.iter().try_for_each(|s| s.SetFillBrush(&b))
     }
-    /// Loudness of each bar, 0–1; it is reached in `time`.
     pub fn set(&self, levels: &[f32; 5], time: Duration) -> Result<()> {
         let c = self.props.Compositor()?;
         for (n, v) in BAR.iter().zip(levels) {
@@ -225,7 +268,6 @@ impl Wave {
     }
 }
 
-/// A line of text too long for its place, passing by with soft edges.
 pub struct Marquee {
     pub visual: SpriteVisual,
     _text: Layer,
@@ -234,7 +276,6 @@ pub struct Marquee {
 impl Marquee {
     pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, text: &str, style: TextStyle) -> Result<Marquee> {
         let c = &gfx.compositor;
-        // The edge on the left lies before the text, so its first letter is whole at rest.
         const SOFT: f32 = 8.0;
         let r = rect(r.x - SOFT * scale, r.y, r.w + SOFT * scale, r.h);
         let one = gfx.shared.measure(text, style.size, style.weight, None).0.ceil() + 36.0;
@@ -256,7 +297,6 @@ impl Marquee {
         visual.SetSize(v2(r.w, r.h))?;
         visual.SetOffset(v3(r.x, r.y))?;
         visual.SetBrush(&b)?;
-        // Rest, pass by, rest again.
         let a = c.CreateScalarKeyFrameAnimation()?;
         let linear = c.CreateLinearEasingFunction()?;
         let (rest, go) = (3.0, one / 32.0);
@@ -328,8 +368,6 @@ impl Glow {
     }
 }
 
-/// Let a strip of scrolled content fade out at the edges of its view instead of being cut off.
-/// `scroller` moves the strips and is as high as all of them together, `view` is the height that shows.
 pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, view: f32, soft: f32) -> Result<()> {
     let c = &gfx.compositor;
     let g = c.CreateLinearGradientBrush()?;
@@ -342,7 +380,6 @@ pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, view: f32, soft: 
         e.SetReferenceParameter(h!("p"), &strip.visual)?;
         Ok(e)
     };
-    // Nothing fades at an end that has been reached.
     let top = format!("Clamp(-s.Offset.Y, 0, {soft}) / {view}");
     let bottom = format!("1 - Clamp(s.Size.Y - {view} + s.Offset.Y, 0, {soft}) / {view}");
     for (a, at) in [(0.0, None), (1.0, Some(top)), (1.0, Some(bottom)), (0.0, None)] {
@@ -360,7 +397,6 @@ pub fn soft_edges(gfx: &Gfx, strip: &Layer, scroller: &Visual, view: f32, soft: 
     strip.visual.SetBrush(&b)
 }
 
-/// The blinking line in a text field.
 pub struct Caret {
     pub visual: SpriteVisual,
 }
@@ -370,7 +406,6 @@ impl Caret {
         visual.SetBrush(&gfx.compositor.CreateColorBrushWithColor(ui_color(col))?)?;
         Ok(Caret { visual })
     }
-    /// Every move starts the blink over, so it is always visible while typing.
     pub fn place(&self, r: Rect) -> Result<()> {
         self.visual.SetOffset(v3(r.x.round(), r.y.round()))?;
         self.visual.SetSize(v2(r.w.max(1.0).round(), r.h.round()))?;
@@ -386,7 +421,6 @@ impl Caret {
     }
 }
 
-/// How far the pointer reaches: icons near it grow. One per bar.
 pub struct Lens {
     pub props: CompositionPropertySet,
 }
@@ -397,10 +431,10 @@ impl Lens {
         props.InsertScalar(h!("k"), 0.0)?;
         Ok(Lens { props })
     }
-    /// Let a visual centred at `x` (in the lens' coordinates) grow up to `max` times.
-    pub fn attach(&self, v: &Visual, reach: f32, max: f32) -> Result<()> {
+    pub fn attach(&self, v: &Visual, reach: f32, max: f32, down: bool) -> Result<()> {
         let c = v.Compositor()?;
-        let near = "Max(0, 1 - Abs(this.Target.Offset.X + this.Target.Size.X / 2 - l.x) / r)";
+        let d = if down { 'Y' } else { 'X' };
+        let near = format!("Max(0, 1 - Abs(this.Target.Offset.{d} + this.Target.Size.{d} / 2 - l.x) / r)");
         let e = c.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("Vector3(1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1 + l.k * m * {near} * {near} * (3 - 2 * {near}), 1)")))?;
         e.SetReferenceParameter(h!("l"), &self.props)?;
         e.SetScalarParameter(h!("r"), reach)?;
@@ -410,7 +444,6 @@ impl Lens {
     pub fn follow(&self, x: f32) -> Result<()> {
         self.props.InsertScalar(h!("x"), x)
     }
-    /// 1 while the pointer is over the bar, 0 otherwise.
     pub fn strength(&self, k: f32, time: Duration) -> Result<()> {
         let c = self.props.Compositor()?;
         let a = c.CreateScalarKeyFrameAnimation()?;

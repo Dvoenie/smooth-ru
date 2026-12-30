@@ -1,5 +1,3 @@
-//! Focus transitions while an app shows a menu for its tray icon.
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MenuFocus {
     #[default]

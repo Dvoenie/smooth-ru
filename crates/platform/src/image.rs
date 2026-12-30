@@ -1,12 +1,11 @@
-//! Pictures in and out of memory: icons, files, bitmaps.
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// Premultiplied BGRA.
 #[derive(Clone, PartialEq)]
 pub struct Pixels {
     pub w: u32,
@@ -23,7 +22,6 @@ impl Pixels {
     pub fn rgba(&self) -> Vec<u8> {
         self.bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect()
     }
-    /// Shrink by averaging; used for colour extraction and blurring.
     pub fn shrink(&self, w: u32, h: u32) -> Pixels {
         let (w, h) = (w.clamp(1, self.w.max(1)), h.clamp(1, self.h.max(1)));
         let mut out = Vec::with_capacity((w * h * 4) as usize);
@@ -45,7 +43,6 @@ impl Pixels {
         }
         Pixels { w, h, bgra: out }
     }
-    /// Three box passes: close to a Gaussian and fast.
     pub fn blur(&mut self, radius: usize) {
         let (w, h) = (self.w as usize, self.h as usize);
         if w == 0 || h == 0 || radius == 0 {
@@ -75,7 +72,27 @@ impl Pixels {
 pub(crate) fn wic() -> Result<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
 }
-fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<Pixels> {
+pub(crate) const MOST_PIXELS: usize = 128 << 20;
+fn room(w: u32, h: u32) -> Result<Vec<u8>> {
+    let n = w as usize * h as usize;
+    let mut b = vec![];
+    if n > MOST_PIXELS || b.try_reserve_exact(n * 4).is_err() {
+        return Err(E_OUTOFMEMORY.into());
+    }
+    b.resize(n * 4, 0);
+    Ok(b)
+}
+fn within(max: u32) -> impl Fn(u32, u32) -> (u32, u32) {
+    move |w, h| {
+        let k = max as f64 / w.max(h) as f64;
+        if max == 0 || k >= 1.0 {
+            (w, h)
+        } else {
+            (((w as f64 * k) as u32).max(1), ((h as f64 * k) as u32).max(1))
+        }
+    }
+}
+fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, size: impl Fn(u32, u32) -> (u32, u32)) -> Result<Pixels> {
     unsafe {
         let (mut w, mut h) = (0, 0);
         src.GetSize(&mut w, &mut h)?;
@@ -83,26 +100,24 @@ fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<
             return Err(E_FAIL.into());
         }
         let mut src = src.clone();
-        if max > 0 && w.max(h) > max {
-            let k = max as f64 / w.max(h) as f64;
-            (w, h) = (((w as f64 * k) as u32).max(1), ((h as f64 * k) as u32).max(1));
+        let wanted = size(w, h);
+        if wanted != (w, h) {
+            (w, h) = wanted;
             let s = f.CreateBitmapScaler()?;
             s.Initialize(&src, w, h, WICBitmapInterpolationModeFant)?;
             src = s.cast()?;
         }
         let c = f.CreateFormatConverter()?;
         c.Initialize(&src, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
-        let mut bgra = vec![0u8; w as usize * h as usize * 4];
+        let mut bgra = room(w, h)?;
         c.CopyPixels(std::ptr::null(), w * 4, &mut bgra)?;
         Ok(Pixels { w, h, bgra })
     }
 }
-/// Decode a picture file, scaled down so that its longer side is at most `max` (0: as it is).
 pub fn load(path: &str, max: u32) -> Result<Pixels> {
     unsafe {
         let f = wic()?;
         let d = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
-        // Icon files hold several sizes; take the biggest.
         let mut best: Option<(u32, IWICBitmapFrameDecode)> = None;
         for i in 0..d.GetFrameCount()?.min(16) {
             let fr = d.GetFrame(i)?;
@@ -113,26 +128,37 @@ pub fn load(path: &str, max: u32) -> Result<Pixels> {
             }
         }
         let (_, fr) = best.ok_or(Error::from(E_FAIL))?;
-        copy_out(&f, &fr.cast()?, max)
+        copy_out(&f, &fr.cast()?, within(max))
     }
 }
 pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
+    decode_to(bytes, within(max))
+}
+pub fn decode_over(bytes: &[u8], w: u32, h: u32) -> Result<Pixels> {
+    decode_to(bytes, |iw, ih| {
+        let k = (w as f64 / iw as f64).max(h as f64 / ih as f64);
+        ((iw as f64 * k).round() as u32, (ih as f64 * k).round() as u32)
+    })
+}
+fn decode_to(bytes: &[u8], size: impl Fn(u32, u32) -> (u32, u32)) -> Result<Pixels> {
     unsafe {
         let f = wic()?;
         let s = f.CreateStream()?;
         s.InitializeFromMemory(bytes)?;
         let d = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
-        copy_out(&f, &d.GetFrame(0)?.cast()?, max)
+        copy_out(&f, &d.GetFrame(0)?.cast()?, size)
     }
 }
 pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
+    Ok(std::fs::write(path, png(p)?)?)
+}
+pub fn png(p: &Pixels) -> Result<Vec<u8>> {
     unsafe {
         let f = wic()?;
         let bmp = f.CreateBitmapFromMemory(p.w, p.h, &GUID_WICPixelFormat32bppPBGRA, p.w * 4, &p.bgra)?;
         let c = f.CreateFormatConverter()?;
         c.Initialize(&bmp, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
-        let s = f.CreateStream()?;
-        s.InitializeFromFilename(&HSTRING::from(path.as_os_str()), GENERIC_WRITE.0)?;
+        let s = SHCreateMemStream(None).ok_or(Error::from(E_OUTOFMEMORY))?;
         let e = f.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
         e.Initialize(&s, WICBitmapEncoderNoCache)?;
         let mut fr = None;
@@ -144,11 +170,16 @@ pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
         fr.SetPixelFormat(&mut fmt)?;
         fr.WriteSource(&c, std::ptr::null())?;
         fr.Commit()?;
-        e.Commit()
+        e.Commit()?;
+        let mut n = 0;
+        s.Seek(0, STREAM_SEEK_END, Some(&mut n))?;
+        s.Seek(0, STREAM_SEEK_SET, None)?;
+        let mut out = vec![0; n as usize];
+        s.Read(out.as_mut_ptr() as _, n as u32, None).ok()?;
+        Ok(out)
     }
 }
 
-/// Pixels of a GDI bitmap. Frees nothing.
 pub fn from_hbitmap(b: HBITMAP) -> Option<Pixels> {
     unsafe {
         let mut m = BITMAP::default();
@@ -185,7 +216,6 @@ pub fn from_hicon(icon: HICON) -> Option<Pixels> {
         let _ = DeleteObject(i.hbmMask.into());
         let mut p = color?;
         if p.bgra.as_chunks::<4>().0.iter().all(|q| q[3] == 0) {
-            // An old icon without alpha: the mask says what is transparent.
             let m = mask?;
             for (q, m) in p.bgra.as_chunks_mut::<4>().0.iter_mut().zip(m.bgra.as_chunks::<4>().0) {
                 q[3] = if m[0] == 0 { 255 } else { 0 };
@@ -195,7 +225,64 @@ pub fn from_hicon(icon: HICON) -> Option<Pixels> {
         Some(p)
     }
 }
-/// Trim transparent margins, so icons from different sources end up the same size.
+fn exchange(p: &Pixels) -> Pixels {
+    let mut out = p.clone();
+    for q in out.bgra.as_chunks_mut::<4>().0 {
+        let (most, least) = (q[0].max(q[1]).max(q[2]) as i32, q[0].min(q[1]).min(q[2]) as i32);
+        let a = (q[3] as i32).max(most);
+        for c in &mut q[..3] {
+            *c = (*c as i32 + a - most - least) as u8;
+        }
+    }
+    out
+}
+pub fn for_dark(p: &Pixels) -> Option<Pixels> {
+    let (mut all, mut dark, mut light, mut seen) = (0u32, 0, 0, 0);
+    for q in p.bgra.as_chunks::<4>().0 {
+        let (a, most, least) = (q[3] as u32, q[0].max(q[1]).max(q[2]) as u32, q[0].min(q[1]).min(q[2]) as u32);
+        all += a;
+        dark += if most * 3 < a { a } else { 0 };
+        light += if least * 5 > a * 3 { a } else { 0 };
+        seen += if most * 5 > a * 2 { a } else { 0 };
+    }
+    let tile = all / 255 * 10 > p.w * p.h * 7 && seen * 20 > all;
+    if dark * 2 < all || light * 10 > all || tile || all == 0 {
+        return None;
+    }
+    Some(exchange(p))
+}
+pub fn for_light(p: &Pixels) -> Option<Pixels> {
+    let (mut all, mut dark, mut light, mut colored) = (0u32, 0, 0, 0);
+    for q in p.bgra.as_chunks::<4>().0 {
+        let (a, most, least) = (q[3] as u32, q[0].max(q[1]).max(q[2]) as u32, q[0].min(q[1]).min(q[2]) as u32);
+        all += a;
+        dark += if most * 3 < a { a } else { 0 };
+        light += if least * 5 > a * 3 { a } else { 0 };
+        colored += if (most - least) * 6 > a { a } else { 0 };
+    }
+    let tile = all / 255 * 10 > p.w * p.h * 7 && (dark + colored) * 20 > all;
+    if light * 2 < all || dark * 10 > all || colored * 5 > all * 2 || tile || all == 0 {
+        return None;
+    }
+    Some(exchange(p))
+}
+pub fn round_off(mut p: Pixels) -> Pixels {
+    let (w, h) = (p.w as usize, p.h as usize);
+    let full = |x: usize, y: usize| p.bgra.get((y * w + x) * 4 + 3).is_some_and(|a| *a > 250);
+    if w == 0 || h == 0 || ![(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)].iter().all(|c| full(c.0, c.1)) {
+        return p;
+    }
+    let r = w.min(h) as f32 * 0.22;
+    for (i, q) in p.bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let deep = |at: usize, size: usize| r - (at as f32 + 0.5).min(size as f32 - at as f32 - 0.5);
+        let (x, y) = (deep(i % w, w), deep(i / w, h));
+        if x > 0.0 && y > 0.0 {
+            let part = (r - x.hypot(y) + 0.5).clamp(0.0, 1.0);
+            q.iter_mut().for_each(|v| *v = (*v as f32 * part).round() as u8);
+        }
+    }
+    p
+}
 pub fn trim(p: Pixels) -> Pixels {
     let (w, h) = (p.w as usize, p.h as usize);
     let on = |x: usize, y: usize| p.bgra[(y * w + x) * 4 + 3] > 12;
@@ -210,7 +297,6 @@ pub fn trim(p: Pixels) -> Pixels {
     if x1 <= x0 {
         return p;
     }
-    // Keep it square and centred.
     let s = (x1 - x0).max(y1 - y0);
     if s * 100 >= w.max(h) * 92 {
         return p;
@@ -234,6 +320,17 @@ pub fn trim(p: Pixels) -> Pixels {
 mod tests {
     use super::*;
     #[test]
+    fn only_full_squares_lose_their_corners() {
+        let alpha = |p: &Pixels, x: usize, y: usize| p.bgra[(y * 32 + x) * 4 + 3];
+        let square = || Pixels { w: 32, h: 32, bgra: vec![255; 32 * 32 * 4] };
+        let p = round_off(square());
+        assert_eq!([(0, 0), (31, 0), (0, 31), (31, 31)].map(|(x, y)| alpha(&p, x, y)), [0; 4]);
+        assert_eq!([(16, 0), (0, 16), (31, 16), (16, 31), (3, 3)].map(|(x, y)| alpha(&p, x, y)), [255; 5]);
+        let mut shaped = square();
+        shaped.bgra[3] = 0;
+        assert_eq!(alpha(&round_off(shaped), 31, 0), 255);
+    }
+    #[test]
     fn trimming_keeps_the_drawing() {
         let mut p = Pixels { w: 32, h: 32, bgra: vec![0; 32 * 32 * 4] };
         for y in 12..20 {
@@ -244,6 +341,60 @@ mod tests {
         let t = trim(p);
         assert_eq!((t.w, t.h), (16, 16));
         assert_eq!(t.bgra.as_chunks::<4>().0.iter().filter(|q| q[3] == 255).count(), 8 * 16);
+    }
+    fn claims(w: u32, h: u32) -> Vec<u8> {
+        let crc = |b: &[u8]| !b.iter().fold(!0u32, |c, x| (0..8).fold(c ^ *x as u32, |c, _| if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 }));
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let size = [w.to_be_bytes(), h.to_be_bytes()].concat();
+        for (name, data) in [(b"IHDR", [&size[..], &[8, 6, 0, 0, 0]].concat()), (b"IDAT", vec![0x78, 0x9c, 3, 0, 0, 0, 0, 1]), (b"IEND", vec![])] {
+            let body = [&name[..], &data[..]].concat();
+            out.extend((data.len() as u32).to_be_bytes());
+            out.extend(&body);
+            out.extend(crc(&body).to_be_bytes());
+        }
+        out
+    }
+    #[test]
+    fn a_small_file_cannot_ask_for_all_the_memory() {
+        std::thread::spawn(|| {
+            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.unwrap();
+            assert_eq!(decode(&claims(300, 200), 0).map(|p| (p.w, p.h, p.bgra.len())).unwrap(), (300, 200, 240_000));
+            for (w, h) in [(20_000, 20_000), (34_000, 32_000)] {
+                assert!(decode(&claims(w, h), 0).is_err(), "{w}x{h}");
+            }
+        })
+        .join()
+        .unwrap();
+    }
+    #[test]
+    fn black_icons_turn_light_and_others_stay() {
+        let icon = |v: &[[u8; 4]]| Pixels { w: v.len() as u32, h: 1, bgra: v.concat() };
+        let (black, red, white, clear) = ([0, 0, 0, 255], [0, 0, 255, 255], [255; 4], [0; 4]);
+        let lit = for_dark(&icon(&[black, black, black, red, clear, clear, [0, 0, 0, 100], [20, 20, 20, 255]])).unwrap();
+        assert_eq!(lit.bgra.as_chunks::<4>().0, [white, white, white, red, clear, clear, [100; 4], [235, 235, 235, 255]]);
+        assert!(for_dark(&icon(&[black, black, white])).is_none(), "a white drawing on black");
+        assert!(for_dark(&icon(&[red, [255, 120, 0, 255], black])).is_none());
+        assert!(for_dark(&icon(&[black, black, black, red])).is_none(), "a coloured drawing on a black tile");
+        assert!(for_dark(&icon(&[clear, clear])).is_none() && for_dark(&icon(&[])).is_none());
+    }
+    #[test]
+    fn white_icons_turn_dark_and_others_stay() {
+        let icon = |v: &[[u8; 4]]| Pixels { w: v.len() as u32, h: 1, bgra: v.concat() };
+        let (black, red, white, clear) = ([0, 0, 0, 255], [0, 0, 255, 255], [255; 4], [0; 4]);
+        let dim = for_light(&icon(&[white, white, white, red, clear, clear, [100; 4], [235, 235, 235, 255]])).unwrap();
+        assert_eq!(dim.bgra.as_chunks::<4>().0, [black, black, black, red, clear, clear, [0, 0, 0, 100], [20, 20, 20, 255]]);
+        assert!(for_light(&icon(&[white, white, black])).is_none(), "a black drawing on white");
+        assert!(for_light(&icon(&[red, [255, 120, 0, 255], white])).is_none());
+        assert!(for_light(&icon(&[white, white, white, red])).is_none(), "a coloured drawing on a white tile");
+        assert!(for_light(&icon(&[clear, clear])).is_none() && for_light(&icon(&[])).is_none());
+        let mut tile = Pixels { w: 16, h: 16, bgra: vec![0; 16 * 16 * 4] };
+        for y in 1..15 {
+            for x in 1..15 {
+                let c = if (6..10).contains(&x) && (6..10).contains(&y) { [244, 133, 66, 255] } else { [250, 250, 250, 255] };
+                tile.bgra[(y * 16 + x) * 4..][..4].copy_from_slice(&c);
+            }
+        }
+        assert!(for_light(&tile).is_none(), "a white app tile with a coloured logo");
     }
     #[test]
     fn blur_keeps_brightness() {

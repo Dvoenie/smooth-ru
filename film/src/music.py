@@ -1,4 +1,3 @@
-# The edit of the music, and how loud it is from frame to frame for the little bars in the pill.
 import numpy as np, soundfile as sf, subprocess
 from scipy.signal import butter, sosfiltfilt
 

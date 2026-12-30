@@ -1,4 +1,3 @@
-# proxy.py out.mp4 width sub from to [audio.wav]: part of the film, quickly
 import sys, subprocess, time
 
 sys.path.insert(0, 'film/src')
@@ -47,5 +46,6 @@ t0 = time.time()
 for n in range(n0, n1):
     p.stdin.write(frame(s, n, sub=sub))
 p.stdin.close()
-p.wait()
+if p.wait():
+    sys.exit(p.returncode)
 print('%d frames, %.1f per second' % (n1 - n0, (n1 - n0) / (time.time() - t0)))

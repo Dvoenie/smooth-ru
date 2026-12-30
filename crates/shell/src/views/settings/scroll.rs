@@ -85,7 +85,7 @@ pub(super) fn whose(l: &mut List, app: Option<&str>, own: bool, open: &[(String,
     }
     let Some(q) = l.row(tr("Settings for"), sub, 230.0) else { return };
     let mut r = rect(q.right() - 230.0, q.cy() - 17.0, 230.0, 34.0);
-    l.ui.p.fill(r, 12.0, l.ui.c.well);
+    l.ui.plate(r, 12.0, l.ui.c.well);
     let n = all.len();
     let at = all.iter().position(|x| x.zip(app).map_or(*x == app, |(x, a)| is(file_name(x), a))).unwrap_or(0);
     for (r, glyph, label, to) in [(r.cut_left(34.0), g::LEFT, tr("Previous app"), at + n - 1), (r.cut_right(34.0), g::RIGHT, tr("Next app"), at + 1)] {

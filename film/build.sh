@@ -1,5 +1,4 @@
 #!/bin/sh
-# Builds the film from nothing. Run it in the root of the repository, in Git Bash.
 set -e
 smooth=./target/release/smooth.exe
 mkdir -p film/art film/audio film/layers film/out
@@ -31,7 +30,7 @@ python film/src/music.py
 python film/src/sound.py
 python film/src/banner.py film/out/banner.mp4
 ffmpeg -y -v error -i film/out/banner.mp4 -vf "fps=30,scale=1280:360:flags=lanczos" \
-    -c:v libwebp_anim -quality 90 -compression_level 5 -preset picture -loop 0 docs/images/banner.webp
+    -c:v libwebp_anim -quality 90 -compression_level 5 -preset picture -loop 0 film/out/banner.webp
 for i in 0 1 2; do python film/src/final.py $i 3 film/out; done
 for size in 4k hd; do
     printf "file '%s_%d.mp4'\n" $size 0 $size 1 $size 2 > film/out/$size.txt

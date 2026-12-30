@@ -1,4 +1,3 @@
-//! Devices shared by the whole process, and surfaces to paint on.
 use crate::effect::{source, Effect, MIXED};
 use crate::painter::{Painter, Shared};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -47,15 +46,11 @@ pub struct Gfx {
     d3d: RefCell<ID3D11Device>,
     surfaces: CompositionGraphicsDevice,
     pub shared: Rc<Shared>,
-    /// Bumped when the graphics device is replaced; every surface must be painted again.
     generation: Cell<u64>,
     mixer: OnceCell<CompositionEffectFactory>,
     cutter: OnceCell<CompositionEffectFactory>,
 }
 
-/// Painting happens on the processor: a page is a few milliseconds of work, once, and every
-/// movement after that belongs to the system compositor. A device on the graphics card paints no
-/// faster and costs some 80 MB of driver memory, a dozen threads, and on laptops an awake card.
 fn d3d_device() -> Result<ID3D11Device> {
     unsafe {
         let mut dev = None;
@@ -71,7 +66,6 @@ fn d3d_device() -> Result<ID3D11Device> {
 }
 
 impl Gfx {
-    /// The calling thread needs a dispatcher queue.
     pub fn new() -> Result<Rc<Gfx>> {
         unsafe {
             let compositor = open_compositor().or_else(|_| Compositor::new())?;
@@ -92,7 +86,6 @@ impl Gfx {
             }))
         }
     }
-    /// Only what is needed to measure text.
     pub fn fonts() -> Result<Shared> {
         unsafe { Shared::new(&D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?) }
     }
@@ -102,7 +95,6 @@ impl Gfx {
     pub fn generation(&self) -> u64 {
         self.generation.get()
     }
-    /// Call when the display changes or painting fails. Returns true when everything must be repainted.
     pub fn recover(&self) -> bool {
         unsafe {
             if self.d3d.borrow().GetDeviceRemovedReason().is_ok() {
@@ -122,7 +114,6 @@ impl Gfx {
             made.is_ok()
         }
     }
-    /// Give back memory kept for speed; called when nothing is open.
     pub fn trim(&self) {
         unsafe {
             self.device.borrow().ClearResources(0);
@@ -193,7 +184,6 @@ impl Gfx {
             painted: Cell::new(0),
         })
     }
-    /// Paint into memory instead of on screen. Pixels are premultiplied BGRA.
     pub fn offscreen(&self, w: u32, h: u32, scale: f32, draw: impl FnOnce(&mut Painter)) -> Result<Vec<u8>> {
         unsafe {
             let dc = self.device.borrow().CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
@@ -235,7 +225,6 @@ pub struct Held {
     size: (i32, i32),
 }
 
-/// A piece of painted content: one visual, one surface.
 pub struct Layer {
     pub visual: SpriteVisual,
     brush: CompositionSurfaceBrush,
@@ -246,7 +235,6 @@ pub struct Layer {
 }
 
 impl Layer {
-    /// Paint `w`×`h` DIPs at `scale`. The surface is reused while the size stays the same.
     pub fn paint(&self, w: f32, h: f32, scale: f32, draw: impl FnOnce(&mut Painter)) -> Result<()> {
         let px = (whole(w * scale), whole(h * scale));
         unsafe {
@@ -303,11 +291,9 @@ impl Layer {
         self.visual.SetSize(Vector2 { X: w as f32, Y: h as f32 })?;
         self.visual.SetBrush(&self.brush)
     }
-    /// Pixels that scale with the visual, for things that get magnified.
     pub fn stretch(&self) -> Result<()> {
         self.brush.SetStretch(CompositionStretch::Fill)
     }
-    /// The device was replaced since this was painted.
     pub fn stale(&self) -> bool {
         self.painted.get() != self.gfx.generation()
     }

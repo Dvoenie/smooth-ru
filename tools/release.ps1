@@ -51,10 +51,12 @@ $repo = (git remote get-url origin) -replace '^.*github\.com[:/]' -replace '\.gi
 $end = (Get-Date).AddMinutes($WaitMinutes)
 while ((Get-Date) -lt $end) {
     Start-Sleep -Seconds 15
-    $run = gh run list --repo $repo --workflow release.yml --branch "v$Version" --limit 1 --json conclusion,url | ConvertFrom-Json
+    $run = gh run list --repo $repo --workflow release.yml --branch "v$Version" --limit 1 --json conclusion,url,databaseId | ConvertFrom-Json
     if (-not $run -or -not $run.conclusion) { continue }
     if ($run.conclusion -ne 'success') { throw "The release failed: $($run.url)" }
     Write-Output "Published: https://github.com/$repo/releases/tag/v$Version"
+    $built = gh release view "v$Version" --repo $repo --json assets --jq '.assets[].name'
+    if ('smooth-arm64.exe' -notin $built) { Write-Warning "smooth-arm64.exe is missing. This builds and adds it: gh run rerun $($run.databaseId) --repo $repo --failed" }
     return
 }
 throw "GitHub has not finished v$Version after $WaitMinutes minutes: https://github.com/$repo/actions"

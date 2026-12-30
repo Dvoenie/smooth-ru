@@ -1,4 +1,3 @@
-# Everything that is heard besides the music, made here and set to the same clock as the picture.
 import numpy as np, soundfile as sf, subprocess, sys, json
 from scipy.signal import butter, sosfilt, sosfiltfilt, fftconvolve
 
@@ -32,7 +31,6 @@ def hp(x, f, o=2):
 
 
 def put(x, t, g=1.0, pan=0.0, rev=0.2, name=''):
-    """`pan` -1..1, or a line of it over the sound."""
     if x.ndim == 1:
         a = (np.clip(pan, -1, 1) * 0.75 + 1) * np.pi / 4
         x = np.stack([x * np.cos(a), x * np.sin(a)], 1) * 1.2
@@ -93,7 +91,6 @@ def pluck(f, d=0.35):
 
 
 def air(d, peak, lo, hi, back=False, sharp=2.2, q=1.6):
-    """Moving air: noise in a band that slides from `lo` to `hi`, loudest at `peak`."""
     n = int(d * SR)
     m = 512
     out = np.zeros((n + 4 * m, 2))
@@ -143,7 +140,6 @@ def tilt(x, p0, p1):
 
 W = lambda x: (x - 960) / 960.0
 
-# 1. the old bar gathers
 G = b(1.8)
 B = b(4)
 put(click(1900, 0.05, 130), G, 0.50, 0, 0.12, 'press')
@@ -152,7 +148,6 @@ put(s, G + 0.0, 0.34, 0, 0.15, 'gather')
 t = tt(B - G - 0.05)
 f = 110 * (6.0 ** ((t / t[-1]) ** 2.4))
 put(np.sin(2 * np.pi * np.cumsum(f) / SR) * (t / t[-1]) ** 3 * 0.5 * np.minimum((t[-1] - t) / 0.02, 1), G, 0.20, 0, 0.2, 'gather tone')
-# 2. the drop
 put(boom(), B, 0.62, 0, 0.08, 'drop')
 put(tilt(air(0.75, 0.10, 5200, 420, sharp=1.4), 0, 0), B - 0.03, 0.42, 0, 0.3, 'burst')
 for f, p in ((A5, -0.5), (Cs6, 0.4), (E6, -0.1), (A6, 0.6)):
@@ -171,7 +166,6 @@ for i in range(9):
 for i, (d, f) in enumerate(((0, E5), (0.11, A5), (0.22, Cs6), (0.33, E6), (0.44, A6))):
     put(pluck(f, 0.4), b(6) + d, 0.13, 0.2 + 0.14 * i, 0.45, 'hop')
 put(air(b(1.7), 0.74, 300, 2600, sharp=2.3), b(6.75), 0.34, 0, 0.2, 'dive')
-# 3. the pill
 put(boom(80, 46, 0.5), b(8), 0.26, 0, 0.05, 'land')
 put(pop(210, 520, 0.2), b(8) + 0.01, 0.22, 0, 0.2, 'pill')
 put(pop(230, 640, 0.2), b(10), 0.26, 0, 0.25, 'pill')
@@ -189,14 +183,12 @@ put(glass(E6, 1.2), b(12) + 0.05, 0.17, -0.15, 0.55, 'note')
 put(glass(A6, 1.4), b(12) + 0.05 + BT / 4, 0.15, 0.15, 0.55, 'note')
 put(pop(250, 700, 0.18), b(14), 0.25, 0, 0.25, 'pill')
 put(click(2600, 0.05, 220), b(14) + 0.10, 0.16, 0, 0.2, 'code')
-# 4. the day
 put(click(), b(16) - 0.01, 0.34, 0.05, 0.12, 'press')
 put(pop(120, 430, 0.3, 0.07), b(16) + 0.02, 0.40, 0, 0.2, 'open')
 put(air(0.62, 0.30, 380, 1900, sharp=1.7), b(16), 0.30, 0, 0.25, 'open air')
 for i in range(12):
     put(pluck([A4, Cs5, E5, Fs5, A5, Cs6][i % 6] * (1 + i // 6), 0.09), b(16) + 0.13 + i * 0.017, 0.026, -0.3 + 0.05 * i, 0.35, 'rows')
 put(air(0.40, 0.45, 1500, 420, sharp=1.8), b(19.75) - 0.06, 0.17, 0, 0.2, 'close')
-# 5. start
 put(click(), b(20) - 0.01, 0.34, 0.13, 0.12, 'press')
 put(pop(130, 470, 0.28, 0.06), b(20) + 0.02, 0.36, 0.05, 0.2, 'open')
 put(air(0.58, 0.30, 420, 2300, sharp=1.7), b(20), 0.26, 0.05, 0.25, 'open air')
@@ -213,7 +205,6 @@ put(air(0.62, 0.32, 2400, 420, sharp=1.7), b(25) - 0.02, 0.28, 0, 0.2, 'fall')
 put(glass(A5, 1.0), b(25) + 0.20, 0.14, -0.1, 0.5, 'done')
 put(glass(E6, 1.2), b(25) + 0.20 + BT / 4, 0.13, 0.1, 0.5, 'done')
 put(click(3100, 0.03, 420), b(27), 0.10, 0, 0.25, 'second')
-# 6. the windows
 put(air(b(1.5), 0.66, 360, 3000, sharp=2.3), b(27), 0.34, 0, 0.2, 'up')
 put(boom(80, 48, 0.45), b(28) + 0.02, 0.22, 0, 0.05, 'land')
 put(pop(170, 480, 0.24, 0.05), b(28) + 0.03, 0.26, 0, 0.2, 'panel')
@@ -226,7 +217,6 @@ put(air(b(1.75), 0.58, 280, 2100, sharp=2.0), b(32.45) - 0.05, 0.36, 0, 0.2, 'in
 put(boom(72, 44, 0.5), b(33.6), 0.22, 0, 0.05, 'land')
 for i, n in enumerate((34, 34.5, 35, 35.5)):
     put(pop(560 + 70 * i, 1040 + 120 * i, 0.08), b(n), 0.16, (0.35, 0.35, -0.35, -0.35)[i], 0.2, 'tick')
-# 7. the other screen
 put(air(b(1.5), 0.36, 2100, 300, sharp=1.7), b(35.85), 0.28, 0, 0.25, 'back')
 put(click(), b(38) - 0.01, 0.36, -0.1, 0.12, 'take')
 put(pop(230, 760, 0.2, 0.05), b(38) + 0.04, 0.24, -0.1, 0.3, 'lift')
@@ -242,13 +232,11 @@ put(click(1700, 0.06, 120), L - 0.004, 0.45, 0.1, 0.15, 'let go')
 put(tilt(air(0.85, 0.13, 5600, 380, sharp=1.4), 0.1, 0), L + 0.06, 0.44, 0, 0.35, 'colour')
 for f, p in ((A5, -0.5), (Cs6, 0.4), (Fs6, -0.1), (A6, 0.6)):
     put(glass(f, 1.7), L + 0.03, 0.075, p, 0.75, 'glass')
-# 8. the colours
 for n, x0, x1, fs in ((46, -0.7, 0.6, (Fs5, Cs6, Fs6)), (48, 0.6, -0.6, (A5, E6, A6))):
     put(tilt(air(0.70, 0.16, 3800, 500, sharp=1.5)[:, 0], x0, x1), b(n) - 0.03, 0.36, 0, 0.35, 'colour')
     for i, f in enumerate(fs):
         put(glass(f, 1.3), b(n) + 0.02 + i * 0.035, 0.085, x0 * (1 - i * 0.6), 0.7, 'glass')
 put(air(b(1.3), 0.60, 420, 3400, sharp=2.4), b(49.2), 0.34, 0, 0.2, 'into the light')
-# 9. the facts, the mark
 put(boom(85, 43, 0.7), b(50), 0.40, 0, 0.06, 'land')
 put(pop(170, 520, 0.24, 0.05), b(50) + 0.02, 0.30, 0, 0.25, 'pill')
 for n, f in ((52, 190), (54, 215)):
@@ -265,7 +253,6 @@ put(air(0.5, 0.4, 1600, 4200, sharp=2), b(59) - 0.02, 0.08, 0, 0.4, 'line')
 for f, p in ((D5 / 2, 0), (A4, -0.3), (Fs5, 0.3), (A5, -0.5), (Cs6, 0.5), (Fs6, 0)):
     put(glass(f, 2.2, 0.45), b(60), 0.085, p, 0.8, 'end')
 put(tilt(air(0.9, 0.28, 2600, 6500, sharp=2.0)[:, 0], -0.5, 0.6), b(60) - 0.05, 0.09, 0, 0.5, 'gleam')
-# a small bright room
 t = tt(1.5)
 ir = (
     np.stack([hp(lp(rng.normal(size=len(t)), 7500), 320) for _ in range(2)], 1)
@@ -279,7 +266,6 @@ fx = np.stack([hp(fx[:, i], 28) for i in range(2)], 1)
 m, _ = sf.read('film/audio/music.wav')
 m = m[:N]
 m = np.vstack([m, np.zeros((N - len(m), 2))]) if len(m) < N else m
-# the music steps back a little where the big things happen
 duck = np.ones(N)
 T = np.arange(N) / SR
 for q, d in ((B, 1.2), (L, 1.5), (b(12), 0.8), (b(60), 1.0)):

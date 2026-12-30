@@ -1,4 +1,5 @@
 use crate::search::fold;
+use crate::sieve::{self, Sieve};
 use crate::storage::{Folders, Kid};
 use memchr::memchr2_iter;
 use std::collections::HashMap;
@@ -642,7 +643,20 @@ struct Word {
     rare: usize,
     glob: Option<Vec<u8>>,
 }
-pub struct Query(Vec<Word>);
+pub struct Query {
+    words: Vec<Word>,
+    inside: Vec<Word>,
+    not: Vec<Word>,
+    pub sieve: Sieve,
+}
+struct Above {
+    words: Vec<Vec<bool>>,
+    inside: Vec<Vec<bool>>,
+    not: Vec<Vec<bool>>,
+}
+fn has(folders: &[bool], folder: u32) -> bool {
+    folders.get(folder as usize) == Some(&true)
+}
 
 fn plain(s: &str) -> String {
     s.chars().map(fold).collect()
@@ -655,15 +669,8 @@ fn rarity(b: u8) -> usize {
 }
 
 impl Query {
-    pub fn new(s: &str) -> Query {
-        let mut words = vec![];
-        for (i, part) in s.split('"').enumerate() {
-            if i % 2 == 1 {
-                words.push(part.to_string());
-            } else {
-                words.extend(part.split_whitespace().map(String::from));
-            }
-        }
+    pub fn new(s: &str, now: i64, away: i64) -> Query {
+        let (words, sieve) = sieve::read(s, now, away);
         let word = |w: &String| {
             let w = plain(w);
             let wild = w.contains(['*', '?']);
@@ -671,7 +678,8 @@ impl Query {
             let rare = (0..text.len()).max_by_key(|i| rarity(text[*i]))?;
             Some(Word { text, rare, glob: wild.then(|| w.into_bytes()) })
         };
-        Query(words.iter().filter_map(word).take(MOST_WORDS).collect())
+        let all = |v: &[String]| v.iter().filter_map(word).take(MOST_WORDS).collect();
+        Query { words: all(&words), inside: all(&sieve.inside), not: all(&sieve.not), sieve }
     }
 }
 
@@ -730,9 +738,11 @@ pub struct Found {
     pub size: u64,
     pub time: u32,
     pub score: i32,
+    pub rank: (bool, i64),
 }
 #[derive(Clone, Copy)]
 struct Hit {
+    rank: (bool, i64),
     score: i32,
     time: u32,
     folder: u32,
@@ -758,20 +768,21 @@ impl Best {
         }
     }
     fn cut(&mut self) {
-        self.hits.sort_unstable_by_key(|h| std::cmp::Reverse((h.score, h.time, h.folder, h.entry)));
+        self.hits.sort_unstable_by_key(|h| std::cmp::Reverse((h.rank, h.score, h.time, h.folder, h.entry)));
         self.hits.truncate(self.max);
     }
 }
 
 impl Volume {
     pub fn find(&self, q: &Query, max: usize, now: u32, threads: usize, go_on: &(dyn Fn() -> bool + Sync)) -> (Vec<Found>, usize) {
-        let words = &q.0;
-        if words.is_empty() {
+        if q.words.is_empty() && !q.sieve.active() || q.sieve.drive.is_some_and(|d| d != self.letter) {
             return (vec![], 0);
         }
-        let above: Vec<Vec<bool>> = std::thread::scope(|s| {
-            let all: Vec<_> = words.iter().filter(|_| words.len() > 1).map(|w| s.spawn(|| self.under(w))).collect();
-            all.into_iter().map(|t| t.join().unwrap_or_default()).collect()
+        let above = std::thread::scope(|s| {
+            let words = if q.words.len() > 1 { &q.words[..] } else { &[] };
+            let all = [words, &q.inside, &q.not].map(|v| v.iter().map(|w| s.spawn(|| self.under(w))).collect::<Vec<_>>());
+            let [words, inside, not] = all.map(|v| v.into_iter().map(|t| t.join().unwrap_or_default()).collect());
+            Above { words, inside, not }
         });
         let next = AtomicUsize::new(0);
         let b = self.base();
@@ -784,8 +795,11 @@ impl Volume {
                     break;
                 }
                 let range = n * PART..((n + 1) * PART).min(self.places.entries);
-                for w in 0..words.len() {
-                    self.part(b, range.clone(), words, w, &above, now, &mut best);
+                if q.words.is_empty() {
+                    self.every(b, range.clone(), q, &above, now, &mut best);
+                }
+                for w in 0..q.words.len() {
+                    self.part(b, range.clone(), q, w, &above, now, &mut best);
                 }
             }
             best
@@ -800,8 +814,8 @@ impl Volume {
         });
         let mut look = |f: u32, i: usize, e: Entry| {
             let name = plain(e.name);
-            if let Some(score) = self.score(words, &above, f, name.as_bytes(), e, now, None) {
-                best.add(Hit { score, time: e.time, folder: f, entry: i as u32 });
+            if let Some(h) = self.weigh(q, &above, (f, i), name.as_bytes(), e, now, None) {
+                best.add(h);
             }
         };
         for i in (0..self.places.odd).map(|i| b.small(b.p.odds, i) as usize) {
@@ -820,16 +834,16 @@ impl Volume {
                 None => b.entry(h.entry as usize),
             };
             let path = crate::storage::join(&self.path(h.folder), e.name);
-            Some(Found { name: e.name.into(), path, folder: e.is_folder(), size: if e.is_folder() { 0 } else { e.code }, time: e.time, score: h.score })
+            Some(Found { name: e.name.into(), path, folder: e.is_folder(), size: if e.is_folder() { 0 } else { e.code }, time: e.time, score: h.score, rank: h.rank })
         });
         (found.collect(), best.count)
     }
     #[allow(clippy::too_many_arguments)]
-    fn part(&self, b: Base, range: std::ops::Range<usize>, words: &[Word], w: usize, above: &[Vec<bool>], now: u32, best: &mut Best) {
+    fn part(&self, b: Base, range: std::ops::Range<usize>, q: &Query, w: usize, above: &Above, now: u32, best: &mut Best) {
         let start = |i: usize| b.small(b.p.names, i) as usize;
         let (from, to) = (start(range.start), start(range.end));
         let Some(text) = b.b.get(b.p.text + from..b.p.text + to) else { return };
-        let word = &words[w];
+        let word = &q.words[w];
         let (c, n) = (word.text[word.rare], word.text.len());
         let mut entry = range.start;
         let mut done = 0;
@@ -863,17 +877,36 @@ impl Volume {
                 continue;
             }
             let e = Entry { name: "", time: b.small(b.p.times, entry), code: b.code(entry) };
-            if let Some(score) = self.score(words, above, f, name, e, now, Some(w)) {
-                best.add(Hit { score, time: e.time, folder: f, entry: entry as u32 });
+            if let Some(h) = self.weigh(q, above, (f, entry), name, e, now, Some(w)) {
+                best.add(h);
+            }
+        }
+    }
+    fn every(&self, b: Base, range: std::ops::Range<usize>, q: &Query, above: &Above, now: u32, best: &mut Best) {
+        for entry in range {
+            let e = Entry { name: "", time: b.small(b.p.times, entry), code: b.code(entry) };
+            if !q.sieve.fits(e.is_folder(), e.code, e.time) {
+                continue;
+            }
+            let (f, name) = (b.inside(entry), b.bytes(entry));
+            if !name.is_ascii() || self.state.get(f as usize).is_none_or(|s| s & REPLACED != 0) {
+                continue;
+            }
+            if let Some(h) = self.weigh(q, above, (f, entry), name, e, now, None) {
+                best.add(h);
             }
         }
     }
     #[allow(clippy::too_many_arguments)]
-    fn score(&self, words: &[Word], above: &[Vec<bool>], folder: u32, name: &[u8], e: Entry, now: u32, by: Option<usize>) -> Option<i32> {
+    fn weigh(&self, q: &Query, above: &Above, (folder, entry): (u32, usize), name: &[u8], e: Entry, now: u32, by: Option<usize>) -> Option<Hit> {
         let state = *self.state.get(folder as usize)?;
-        if state & (DEAD | GONE | HIDDEN) != 0 {
+        if state & (DEAD | GONE | HIDDEN) != 0 || !q.sieve.fits(e.is_folder(), e.code, e.time) || !q.sieve.fits_name(e.is_folder(), name) {
             return None;
         }
+        if !above.inside.iter().all(|a| has(a, folder)) || above.not.iter().any(|a| has(a, folder)) || q.not.iter().any(|w| w.place(name).is_some()) {
+            return None;
+        }
+        let words = &q.words;
         let (mut sum, mut first) = (0, None);
         for (i, w) in words.iter().enumerate() {
             sum += match w.place(name) {
@@ -881,11 +914,11 @@ impl Volume {
                     first = first.or(Some(i));
                     w.worth(name, at)
                 }
-                None if above.get(i).is_some_and(|a| a.get(folder as usize) == Some(&true)) => 250,
+                None if above.words.get(i).is_some_and(|a| has(a, folder)) => 250,
                 None => return None,
             };
         }
-        if first.is_none() || by.is_some_and(|w| first != Some(w)) {
+        if first.is_none() && !words.is_empty() || by.is_some_and(|w| first != Some(w)) {
             return None;
         }
         const DAY: u32 = 86400;
@@ -902,7 +935,9 @@ impl Volume {
             s if s & SHIPPED != 0 => 150,
             _ => 0,
         };
-        Some(sum / words.len() as i32 + fresh - quiet - name.len() as i32 / 4)
+        let score = sum / words.len().max(1) as i32 + fresh - quiet - name.len() as i32 / 4;
+        let rank = q.sieve.rank(score, e.is_folder(), e.code, e.time, quiet > 0);
+        Some(Hit { rank, score, time: e.time, folder, entry: entry as u32 })
     }
     fn under(&self, w: &Word) -> Vec<bool> {
         let n = self.folders();
@@ -966,7 +1001,20 @@ mod tests {
         volume(out).unwrap()
     }
     fn paths(v: &Volume, q: &str) -> Vec<String> {
-        v.find(&Query::new(q), 50, NOW, 4, &|| true).0.into_iter().map(|f| f.path).collect()
+        v.find(&Query::new(q, NOW as i64, 0), 50, NOW, 4, &|| true).0.into_iter().map(|f| f.path).collect()
+    }
+    #[test]
+    fn a_search_can_sort_and_leave_out() {
+        let v = sample();
+        assert!(paths(&v, "").is_empty());
+        assert_eq!(paths(&v, "type:file sort:large")[..2], [r"C:\Windows\report.txt", r"C:\Work\Old\budget report 2.xlsx"]);
+        assert_eq!(paths(&v, "type:file sort:new")[0], r"C:\Work\Quarterly Report.docx", "one's own comes before what programs brought");
+        assert_eq!(paths(&v, "type:picture"), [r"C:\Work\żółw.png"]);
+        assert_eq!(paths(&v, "report in:work changed:today"), [r"C:\Work\Quarterly Report.docx"]);
+        assert_eq!(paths(&v, "report not:windows size:<200b type:txt"), [r"C:\report.txt"]);
+        assert_eq!(paths(&v, "report in:C: type:xlsx"), [r"C:\Work\Old\budget report 2.xlsx"]);
+        assert!(paths(&v, "report in:D:").is_empty());
+        assert_eq!(paths(&v, "type:folder in:work"), [r"C:\Work\Old"]);
     }
     fn again(v: &Volume) -> Volume {
         let mut out = vec![];
@@ -1050,8 +1098,8 @@ mod tests {
         assert_eq!(paths(&v, "Żółw"), [r"C:\Work\żółw.png"]);
         assert_eq!(paths(&v, "work"), [r"C:\Work"]);
         assert!(paths(&v, "").is_empty() && paths(&v, "*").is_empty() && paths(&v, "txtLoop").is_empty());
-        assert!(v.find(&Query::new("report"), 50, NOW, 4, &|| false).0.is_empty());
-        assert_eq!(v.find(&Query::new("report"), 1, NOW, 1, &|| true).1, 4);
+        assert!(v.find(&Query::new("report", 0, 0), 50, NOW, 4, &|| false).0.is_empty());
+        assert_eq!(v.find(&Query::new("report", 0, 0), 1, NOW, 1, &|| true).1, 4);
     }
     #[test]
     fn changes_are_seen_at_once_and_after_saving() {

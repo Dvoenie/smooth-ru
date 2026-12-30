@@ -38,7 +38,6 @@ impl Rect {
     pub fn scale(&self, k: f32) -> Rect {
         rect(self.x * k, self.y * k, self.w * k, self.h * k)
     }
-    /// Take a strip off one side; `self` keeps the rest.
     pub fn cut_top(&mut self, h: f32) -> Rect {
         let h = h.min(self.h);
         let r = rect(self.x, self.y, self.w, h);
@@ -63,7 +62,6 @@ impl Rect {
         self.w -= w;
         rect(self.x + self.w, self.y, w, self.h)
     }
-    /// `n` equal columns with `gap` between them.
     pub fn columns(&self, n: usize, gap: f32) -> Vec<Rect> {
         let w = (self.w - gap * (n as f32 - 1.0)) / n as f32;
         (0..n).map(|i| rect(self.x + i as f32 * (w + gap), self.y, w, self.h)).collect()

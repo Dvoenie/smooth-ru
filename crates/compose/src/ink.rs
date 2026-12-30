@@ -113,7 +113,7 @@ mod tests {
             for (dark, strength) in [(false, 0.0), (false, 0.1), (false, 0.5), (true, 0.0), (true, 0.5), (true, 0.0), (false, 0.0)] {
                 let p = Palette::liquid(dark, rgb(0x0091ff), strength);
                 let d = Desktop::new(&gfx, 0, SIZE, None, p.solid, p.haze).unwrap();
-                let mut style = GlassStyle::new(&gfx, Backdrop::Desktop(d.scene()), 1.0, 0.5).unwrap();
+                let mut style = GlassStyle::new(&gfx, Backdrop::Desktop(d.scene()), 1.0, (0.5, 1.0), (0.0, 1.0)).unwrap();
                 style.liquid = Some(1.0);
                 glass.style(&style, &p).unwrap();
                 for held in [&glass.own.content, &glass.own.above] {
@@ -122,7 +122,7 @@ mod tests {
                 assert_eq!(glass.other.content.Parent().is_ok(), strength < 0.3);
                 assert_eq!(glass.other.above.Parent().is_ok(), strength < 0.3 && reach > 0.0);
             }
-            glass.style(&GlassStyle::new(&gfx, Backdrop::Solid, 1.0, 0.5).unwrap(), &Palette::plain(true, rgb(0x0091ff), 0.5)).unwrap();
+            glass.style(&GlassStyle::new(&gfx, Backdrop::Solid, 1.0, (0.5, 1.0), (0.0, 1.0)).unwrap(), &Palette::plain(true, rgb(0x0091ff), 0.5)).unwrap();
             assert!(glass.own.content.Parent().is_ok() && glass.own.above.Parent().is_ok() && glass.other.content.Parent().is_err());
         }
     }

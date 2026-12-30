@@ -1,4 +1,3 @@
-# final.py n of outdir [from to]: one part of the finished film, in 4K and in 1080p at once
 import sys, subprocess, time
 
 sys.path.insert(0, 'film/src')

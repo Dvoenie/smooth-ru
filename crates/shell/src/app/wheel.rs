@@ -12,8 +12,11 @@ impl App {
         self.after(Tick::Wheel, 200);
     }
     pub fn try_wheel(&mut self) {
-        let here = matches!(self.window(), Some(What::Settings(Page::Scroll))) && matches!(self.hover, Some((_, Slot::Sheet, _)));
-        let feel = (here && self.st.cfg.scroll.on).then(|| self.st.cfg.scroll.feel_of(self.st.program.as_deref()).clone());
+        let over = matches!(self.hover, Some((_, Slot::Sheet, _))) && self.st.cfg.scroll.on;
+        let feel = match self.window() {
+            Some(What::Settings(p)) if over => Some(self.st.cfg.scroll.feel_of(self.st.program.as_deref().filter(|_| *p == Page::Scroll)).clone()),
+            _ => None,
+        };
         if feel != self.trying {
             scroll::try_here(feel.as_ref());
             self.trying = feel;

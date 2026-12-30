@@ -4,11 +4,23 @@ use super::*;
 pub(super) struct Charging {
     warner: Warner,
     need: Need,
+    all: Vec<Charge>,
 }
 
 impl App {
-    pub(super) fn charged(&mut self, mut v: Vec<Charge>) {
+    pub fn charged(&mut self, mut v: Vec<Charge>) {
+        v.extend(self.st.phone.charge.values().cloned());
         v.sort_by(|a, b| (a.kind, &a.name).cmp(&(b.kind, &b.name)));
+        self.charging.all = v;
+        self.show_charges();
+    }
+    pub fn phone_charge(&mut self) {
+        let others = self.charging.all.iter().filter(|c| c.kind != Kind::Phone).cloned().collect();
+        self.charged(others);
+    }
+    pub(super) fn show_charges(&mut self) {
+        let hidden = &self.st.cfg.bar.hidden_devices;
+        let v: Vec<Charge> = self.charging.all.iter().filter(|c| !hidden.contains_key(&c.id)).cloned().collect();
         if v == self.st.charges {
             return;
         }
@@ -20,7 +32,7 @@ impl App {
         }
     }
     pub(super) fn ask_charge(&mut self, bar: bool) {
-        let need = charge_need(self.shown.panel.as_ref().map(|p| &p.what), bar && self.st.cfg.bar.order.contains(&Island::Charge), self.st.cfg.alerts.low_charge);
+        let need = charge_need(self.shown.panel.as_ref().map(|p| &p.what), bar && self.st.cfg.bar.zone(Island::Charge).is_some(), self.st.cfg.alerts.low_charge);
         if std::mem::replace(&mut self.charging.need, need) != need {
             let _ = self.to.charge.send(charge::Cmd::Need(need));
         }

@@ -1,4 +1,3 @@
-# A short loop without sound for the top of a page: banner.py out.mp4 [sub]
 import sys, subprocess
 
 sys.path.insert(0, 'film/src')
@@ -9,7 +8,7 @@ import ctypes
 ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x4000)
 STEP = 2.5
 L = 3 * STEP
-H0 = 270  # the picture is cut to 1920 x 540 around the middle
+H0 = 270
 NM = ['violet', 'coral', 'mint']
 for n in NM:
     k = 'banner-' + n
@@ -157,4 +156,4 @@ p = subprocess.Popen(
 for n in range(int(L * 60)):
     p.stdin.write(fr(s, n, sub, True))
 p.stdin.close()
-p.wait()
+sys.exit(p.wait())

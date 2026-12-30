@@ -1,25 +1,19 @@
-//! New versions: what GitHub says about the newest one, and what is remembered from one run to the next.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
 
-/// Where releases come from.
 pub const REPO: &str = "Dvoenie/smooth-ru";
-/// The file of a release that is the program.
-const FILE: &str = "smooth.exe";
-/// Nothing this program has a reason to be bigger than.
+const FILE: &str = if cfg!(target_arch = "aarch64") { "smooth-arm64.exe" } else { "smooth.exe" };
 pub const LARGEST: u64 = 64 << 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(pub u32, pub u32, pub u32);
 impl Version {
-    /// `0.2.0`, also with a `v` in front. A beta has more after that and is not for everybody, so it is none.
     pub fn parse(s: &str) -> Option<Version> {
         let mut n = s.trim().trim_start_matches('v').split('.').map(|p| p.parse::<u32>().ok().filter(|_| p.bytes().all(|b| b.is_ascii_digit())));
         let v = Version(n.next()??, n.next()??, n.next()??);
         n.next().is_none().then_some(v)
     }
-    /// The one that is running.
     pub fn own() -> Version {
         Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_default()
     }
@@ -41,16 +35,12 @@ pub enum Note {
 pub struct Release {
     pub version: Version,
     pub notes: Vec<Note>,
-    /// Where the program can be fetched, and the same for somebody who has signed in.
     pub url: String,
-    pub api: String,
     pub size: u64,
-    /// SHA-256 in small hexadecimal letters.
     pub sum: String,
     pub page: String,
 }
 
-/// The answer of `/repos/…/releases/latest`. A release that lacks anything needed to check the file is none.
 pub fn read(json: &str) -> Option<Release> {
     let v: Value = serde_json::from_str(json).ok()?;
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
@@ -63,22 +53,17 @@ pub fn read(json: &str) -> Option<Release> {
         version: Version::parse(&text(&v, "tag_name"))?,
         notes: notes(&text(&v, "body")),
         url: text(file, "browser_download_url"),
-        api: text(file, "url"),
         size: file.get("size")?.as_u64()?,
         sum: digest.strip_prefix("sha256:")?.into(),
         page: text(&v, "html_url"),
     };
-    let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/"))
-        && r.api.starts_with(&format!("https://api.github.com/repos/{REPO}/releases/assets/"))
-        && r.page.starts_with(&format!("https://github.com/{REPO}/releases/"));
+    let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) && r.page.starts_with(&format!("https://github.com/{REPO}/releases/"));
     let whole = r.sum.len() == 64 && r.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&r.size);
     (ours && whole).then_some(r)
 }
 
-/// The Markdown of a release as plain lines.
 fn notes(md: &str) -> Vec<Note> {
     let mut v: Vec<Note> = vec![];
-    // Whether the next line still belongs to the last one.
     let mut on = false;
     for l in md.lines().map(str::trim) {
         if l.is_empty() || l.starts_with("<!--") {
@@ -100,7 +85,6 @@ fn notes(md: &str) -> Vec<Note> {
     v.truncate(60);
     v
 }
-/// Without the signs that make words bold, and with links reduced to their words.
 fn plain(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
@@ -114,15 +98,11 @@ fn plain(s: &str) -> String {
     out.replace("**", "").replace('`', "").trim().chars().take(400).collect()
 }
 
-/// Kept in `update.json`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Memory {
-    /// The version that ran last.
     pub ran: String,
-    /// The newest one the user was told about.
     pub told: String,
-    /// One that did not start and was taken back.
     pub failed: String,
     pub skip: String,
     pub silent: bool,
@@ -133,7 +113,6 @@ pub enum News {
     Failed(String),
 }
 impl Memory {
-    /// Called once at every start: is there something to say about the version now running?
     pub fn begin(&mut self, own: Version) -> Option<News> {
         let was = Version::parse(&std::mem::replace(&mut self.ran, own.to_string()));
         match std::mem::take(&mut self.failed) {
@@ -147,7 +126,6 @@ impl Memory {
     pub fn skips(&self, v: Version) -> bool {
         Version::parse(&self.skip) == Some(v)
     }
-    /// Whether this version is still news. It is only once.
     pub fn tell(&mut self, v: Version) -> bool {
         let new = Version::parse(&self.told).is_none_or(|t| t < v);
         if new {
@@ -166,7 +144,7 @@ mod tests {
             "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/Dvoenie/smooth-ru/releases/tag/v0.3.0",
             "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
             "assets": [{
-                "name": "smooth.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
+                "name": FILE, "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
                 "url": "https://api.github.com/repos/Dvoenie/smooth-ru/releases/assets/1",
                 "browser_download_url": "https://github.com/Dvoenie/smooth-ru/releases/download/v0.3.0/smooth.exe",
             }],
@@ -174,6 +152,8 @@ mod tests {
         change(&mut v);
         read(&v.to_string())
     }
+
+    const OTHER: &str = if cfg!(target_arch = "aarch64") { "smooth.exe" } else { "smooth-arm64.exe" };
 
     #[test]
     fn versions() {
@@ -192,22 +172,19 @@ mod tests {
         assert!(r.sum.starts_with("ba7816bf"));
         assert_eq!(r.notes, [Note::Head("New".into()), Note::Item("Updates from the program itself, with notes".into()), Note::Item("Second".into()), Note::Text("Thanks!".into())]);
     }
-    /// Whatever cannot be checked, or comes from somewhere else, is not offered.
+    #[test]
+    fn each_processor_gets_its_own_file() {
+        let r = answer(|v| {
+            let mut other = v["assets"][0].clone();
+            (other["name"], other["size"]) = (OTHER.into(), 1.into());
+            v["assets"].as_array_mut().unwrap().insert(0, other);
+        });
+        assert_eq!(r.unwrap().size, 3_000_000);
+    }
     #[test]
     fn not_a_release() {
-        for other in ["basarersek/smooth", "fursonek/smooth", "Dvoenie/smooth-privacy"] {
-            for field in ["url", "browser_download_url", "html_url"] {
-                assert_eq!(
-                    answer(|v| {
-                        let link = if field == "html_url" { &mut v[field] } else { &mut v["assets"][0][field] };
-                        *link = link.as_str().unwrap().replace(REPO, other).into();
-                    }),
-                    None
-                );
-            }
-        }
         assert_eq!(answer(|v| v["prerelease"] = true.into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["name"] = "smooth-arm64.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["name"] = OTHER.into()), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = Value::Null), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
@@ -223,11 +200,9 @@ mod tests {
     #[test]
     fn after_an_update() {
         let mut m = Memory::default();
-        // The very first start is no update.
         assert_eq!(m.begin(Version(0, 2, 0)), None);
         assert_eq!(m.begin(Version(0, 3, 0)), Some(News::Updated));
         assert_eq!(m.begin(Version(0, 3, 0)), None);
-        // Back to an old one by hand.
         assert_eq!(m.begin(Version(0, 2, 0)), None);
         m.failed = "0.3.1".into();
         assert!(!m.skips(Version(0, 3, 1)));

@@ -1,4 +1,3 @@
-//! Reading the databases of other programs, with the SQLite that comes with Windows.
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
 use std::ptr::{null, null_mut};
@@ -19,19 +18,15 @@ const READONLY: c_int = 1;
 const ROW: c_int = 100;
 const DONE: c_int = 101;
 
-/// Open only as long as it is needed: a program may want to replace its file.
 pub struct Db(*mut c_void);
 
 impl Db {
     pub fn open(path: &Path) -> Option<Db> {
         let path = CString::new(path.to_string_lossy().as_bytes()).ok()?;
-        // It has to be closed even when opening it failed.
         let mut db = Db(null_mut());
         let ok = unsafe { sqlite3_open_v2(path.as_ptr(), &mut db.0, READONLY, null()) } == 0;
         ok.then_some(db)
     }
-    /// Every value as text, nothing as an empty one. `arg` stands for `?1`. `None` when the
-    /// question makes no sense there, for example after an update of that program.
     pub fn rows(&self, sql: &CStr, arg: i64) -> Option<Vec<Vec<String>>> {
         let mut st = null_mut();
         let mut out = vec![];
@@ -39,7 +34,6 @@ impl Db {
             if sqlite3_prepare_v2(self.0, sql.as_ptr(), -1, &mut st, null_mut()) != 0 {
                 return None;
             }
-            // Refused when there is no `?1`, which is fine.
             sqlite3_bind_int64(st, 1, arg);
             let end = loop {
                 match sqlite3_step(st) {

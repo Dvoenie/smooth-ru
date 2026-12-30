@@ -1,11 +1,12 @@
-//! The drawing side of the shell. Containers live in the system compositor, which animates
-//! them on its own; what is inside them is painted with Direct2D only when it changes.
+pub mod deck;
 pub mod desktop;
 pub mod effect;
+pub mod genie;
 pub mod gfx;
 pub mod glass;
 mod ink;
 mod lens;
+pub mod live;
 pub mod orb;
 pub mod painter;
 pub mod parts;

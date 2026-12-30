@@ -1,14 +1,9 @@
-//! How an app is taken off the computer. Windows keeps a list of uninstallers and a list of apps, and
-//! nothing that ties them together. A wrong guess removes the wrong program, so in doubt there is none.
 use crate::search::fold;
 
-/// One line of the list behind "Installed apps".
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
-    /// Its place in the registry, to see later whether it is still there.
     pub key: String,
     pub name: String,
-    /// The folder it was installed to, if it says so.
     pub place: String,
     pub icon: String,
     pub command: String,
@@ -16,23 +11,17 @@ pub struct Entry {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Remove {
-    /// A part of Windows, or not a program at all.
     #[default]
     No,
-    /// The full name of a package.
     Package(String),
-    /// The number Steam knows a game by.
     Steam(String),
-    /// Its own uninstaller.
     Entry(Entry),
-    /// It has none that is known for sure. The list of Windows has to do.
     List,
 }
 
 fn path(s: &str) -> String {
     s.trim().trim_matches('"').replace('/', "\\").trim_end_matches('\\').to_lowercase()
 }
-/// `C:\Apps\Mail\mail.exe,0` → the path without the number of the icon.
 fn icon(s: &str) -> String {
     match s.rsplit_once(',') {
         Some((p, n)) if n.trim().parse::<i32>().is_ok() => path(p),
@@ -42,13 +31,43 @@ fn icon(s: &str) -> String {
 fn inside(file: &str, folder: &str) -> bool {
     file.strip_prefix(folder).is_some_and(|r| r.starts_with('\\'))
 }
-/// A folder many programs share says nothing about one of them.
 fn shared(folder: &str) -> bool {
     let all = ["program files", "program files (x86)", "programs", "programdata", "common files", "windows", "users", "appdata", "local", "roaming", "games", "package cache"];
     let v: Vec<&str> = folder.split('\\').collect();
     v.len() < 2 || v.len() == 3 && v[1] == "users" || all.contains(v.last().unwrap()) || v[1] == "windows"
 }
-/// The name without what changes from version to version: `7-Zip 24.08 (x64)` → `7-zip`.
+const VERSION: [&str; 30] = [
+    "version",
+    "versione",
+    "versao",
+    "verze",
+    "verzio",
+    "wersja",
+    "версия",
+    "surum",
+    "版本",
+    "バージョン",
+    "버전",
+    "versi",
+    "versio",
+    "versie",
+    "versija",
+    "versioon",
+    "versiune",
+    "versjon",
+    "verzia",
+    "verzija",
+    "razlicica",
+    "εκδοση",
+    "нұсқа",
+    "версія",
+    "الاصدار",
+    "اصدار",
+    "نسخه",
+    "संस्करण",
+    "ভার্সন",
+    "เวอร์ชัน",
+];
 fn plain(name: &str) -> String {
     let (mut s, mut depth) = (String::new(), 0);
     for c in name.chars() {
@@ -62,22 +81,19 @@ fn plain(name: &str) -> String {
     let extra = |w: &&str| {
         let v = w.trim_start_matches('v');
         let number = v.contains('.') && v.chars().all(|c| c.is_ascii_digit() || c == '.');
-        !number && !["x64", "x86", "64-bit", "32-bit", "version", "wersja", "-"].contains(w)
+        !number && !["x64", "x86", "64-bit", "32-bit", "-"].contains(w) && !VERSION.contains(w)
     };
     let s = s.split_whitespace().filter(extra).collect::<Vec<_>>().join(" ");
     s.strip_prefix("microsoft ").map(String::from).unwrap_or(s)
 }
 
-/// All entries, prepared for being asked about many apps.
 pub struct Entries(Vec<Known>);
 struct Known {
     entry: Entry,
     name: String,
     place: String,
     icon: String,
-    /// The folder of the uninstaller.
     home: String,
-    /// Other programs live in its folder too, or everybody does.
     vague: bool,
 }
 impl Entries {
@@ -93,7 +109,6 @@ impl Entries {
         }
         Entries(v)
     }
-    /// The entry that belongs to an app. `file` is its program, or nothing if it only borrows somebody else's.
     pub fn find(&self, name: &str, file: &str) -> Option<&Entry> {
         let (file, name) = (path(file), plain(name));
         let score = |k: &Known| {
@@ -104,7 +119,6 @@ impl Entries {
             if k.icon == file {
                 s += 500;
             }
-            // The deepest folder is the closest one.
             if !k.place.is_empty() {
                 if !k.vague && inside(&file, &k.place) {
                     s += 200 + k.place.len().min(250);
@@ -123,12 +137,10 @@ impl Entries {
         }
     }
 }
-/// What to ask about: the app, or what goes with it if that is known by another name.
 pub fn title(app: &str, e: &Entry) -> String {
     if plain(app) == plain(&e.name) { app } else { e.name.trim() }.to_string()
 }
 
-/// A command line as a program and the rest. `exists` settles where an unquoted path with spaces ends.
 pub fn split(line: &str, exists: impl Fn(&str) -> bool) -> (String, String) {
     let line = line.trim();
     let cut = |at: usize, skip: usize| (line[..at].trim_matches('"').to_string(), line[at + skip..].trim().to_string());
@@ -137,16 +149,22 @@ pub fn split(line: &str, exists: impl Fn(&str) -> bool) -> (String, String) {
     }
     let ends = |p: &str| [".exe", ".cmd", ".bat", ".com"].iter().any(|x| p.to_lowercase().ends_with(x));
     let stops = || line.char_indices().filter(|c| c.1 == ' ').map(|c| c.0).chain([line.len()]);
-    // Only what is a program by its name: `C:\Program` must never be tried.
     let whole = stops().find(|i| ends(&line[..*i]) && exists(&line[..*i])).or_else(|| stops().find(|i| ends(&line[..*i])));
     cut(whole.or(stops().next()).unwrap_or(0), 0)
 }
-/// Windows Installer writes down how to change a program. This is how to remove it.
 pub fn msi(line: &str) -> String {
-    // Search on `line` directly: `to_lowercase()` can shift UTF-8 byte offsets (e.g. `İ` -> `i\u{307}`).
-    let find = |needle: &[u8]| line.as_bytes().windows(needle.len()).position(|w| w.eq_ignore_ascii_case(needle));
-    match find(b"msiexec").and_then(|_| find(b"/i{")) {
-        Some(i) => format!("{}/X{}", &line[..i], &line[i + 2..]),
+    let line = line.trim();
+    let (program, args) = split(line, |_| true);
+    let name = program.rsplit('\\').next().unwrap_or_default();
+    if !["msiexec", "msiexec.exe"].iter().any(|n| name.eq_ignore_ascii_case(n)) {
+        return line.to_string();
+    }
+    let install = |i: &usize| {
+        let product = args.get(*i..*i + 2).filter(|s| s.eq_ignore_ascii_case("/i")).map(|_| args[*i + 2..].trim_start_matches([' ', '"']));
+        product.is_some_and(|p| p.starts_with('{')) && (*i == 0 || args[..*i].ends_with(' '))
+    };
+    match (0..args.len()).find(install) {
+        Some(i) => format!("{}{}/X{}", &line[..line.len() - args.len()], &args[..i], &args[i + 2..]),
         None => line.to_string(),
     }
 }
@@ -174,16 +192,21 @@ mod tests {
         assert_eq!(found(&l, "Dock", r"E:\elsewhere\dock.exe"), Some("Dock version 3.1"));
         assert_eq!(found(&l, "Dock Tool", r"D:\Dock App\tool.exe"), Some("Dock version 3.1"));
         assert_eq!(found(&[e("Microsoft Drive", "", "", r"C:\x\1.2\setup.exe /u")], "Drive", r"C:\x\drive.exe"), Some("Microsoft Drive"));
-        // The folder of all programs says nothing about any of them.
         assert_eq!(found(&l, "Paint", r"C:\Program Files\Paint\paint.exe"), None);
         assert_eq!(found(&l, "Paint", ""), None);
+    }
+    #[test]
+    fn the_word_version_in_every_language() {
+        for l in crate::i18n::locales() {
+            let word = l.text("Version");
+            assert!(word.contains(' ') || plain(&format!("Dock {word} 3.1")) == "dock", "{}: {word}", l.code);
+        }
     }
     #[test]
     fn the_neighbour_is_left_alone() {
         let l = [
             e("Loop Hero", r"C:\Program Files (x86)\Steam\steamapps\common\Loop Hero", "", r#""C:\Program Files (x86)\Steam\steam.exe" steam://uninstall/1282730"#),
             e("Portal", r"C:\Program Files (x86)\Steam\steamapps\common\Portal", "", r#""C:\Program Files (x86)\Steam\steam.exe" steam://uninstall/400"#),
-            // Says it lives where all the others do.
             e("Launcher", r"D:\Stuff", "", r"D:\Stuff\Launcher\un.exe"),
             e("Editor", r"D:\Stuff\Editor", "", r"D:\Stuff\Editor\un.exe"),
             e("Twin A", "", "", r"D:\Twins\un.exe /a"),
@@ -194,7 +217,6 @@ mod tests {
         assert_eq!(found(&l, "Editor", r"D:\Stuff\Editor\e.exe"), Some("Editor"));
         assert_eq!(found(&l, "Twin", r"D:\Twins\twin.exe"), None);
         assert_eq!(found(&l, "Twin B", r"D:\Twins\b.exe"), Some("Twin B"));
-        // A part of a name is not the name, and a longer folder is another one.
         assert_eq!(found(&l, "Edit", r"D:\Stuff\Editor2\e.exe"), None);
     }
     #[test]
@@ -203,7 +225,6 @@ mod tests {
             e("Browser", r"C:\Program Files\B\Application", r"C:\Program Files\B\Application\b.exe,0", r#""C:\Program Files\B\Application\1.2\setup.exe" --uninstall"#),
             e("Notes", r"C:\Users\a\AppData\Local\B\Web", "", r#""C:\Program Files\B\Application\b.exe" --uninstall-app-id=x"#),
         ];
-        // Borrowed programs come without a path.
         assert_eq!(found(&l, "Notes", ""), Some("Notes"));
         assert_eq!(found(&l, "Other notes", ""), None);
         assert_eq!(found(&l, "Browser", r"C:\Program Files\B\Application\b.exe"), Some("Browser"));
@@ -225,7 +246,13 @@ mod tests {
         assert_eq!(msi("MsiExec.exe /X{AB}"), "MsiExec.exe /X{AB}");
         assert_eq!(msi(r"C:\a.exe /i{AB}"), r"C:\a.exe /i{AB}");
         assert_eq!(msi(r"C:\İ\MsiExec.exe /I{AB}"), r"C:\İ\MsiExec.exe /X{AB}");
-        assert_eq!(msi("İİ MsiExec.exe /I{Я}"), "İİ MsiExec.exe /X{Я}");
+        assert_eq!(msi(r"C:\İİ\MsiExec.exe /I{Я}"), r"C:\İİ\MsiExec.exe /X{Я}");
+        assert_eq!(msi("MsiExec.exe /I {AB}"), "MsiExec.exe /X {AB}");
+        assert_eq!(msi("msiexec /qb /i \"{AB}\" /norestart"), "msiexec /qb /X \"{AB}\" /norestart");
+        assert_eq!(msi(r#""C:\Program Files\msiexec.exe" /I {AB}"#), r#""C:\Program Files\msiexec.exe" /X {AB}"#);
+        for other in [r"C:\Tools\msiexec-helper.exe /I{AB}", r#"helper.exe "MsiExec.exe" /I{AB}"#, r"MsiExec.exe /L*v C:\Logs\/I{AB}.log", r"MsiExec.exe /i C:\setup.msi"] {
+            assert_eq!(msi(other), other);
+        }
     }
     #[test]
     fn the_question_names_what_goes() {

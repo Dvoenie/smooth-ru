@@ -7,9 +7,11 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::Island;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
+use std::rc::Rc;
 
 pub(super) const DEVICE: f32 = 72.0;
 const DEVICES: usize = 3;
+const HIDE: f32 = 28.0;
 pub(super) const DEVICE_GAP: f32 = 12.0;
 
 pub fn charge_glyph(k: charge::Kind) -> char {
@@ -18,6 +20,7 @@ pub fn charge_glyph(k: charge::Kind) -> char {
         charge::Kind::Gamepad => g::GAMEPAD,
         charge::Kind::Mouse => g::MOUSE,
         charge::Kind::Keyboard => g::KEYBOARD,
+        charge::Kind::Phone => g::PHONE,
         charge::Kind::Other => g::DEVICE,
     }
 }
@@ -59,6 +62,11 @@ pub(super) fn devices(ui: &mut Ui, mut a: Rect) {
         let r = a.cut_top(DEVICE).inset(0.0, 4.0);
         ui.card(r);
         let mut q = r.inset(14.0, 9.0);
+        let hide = q.cut_right(HIDE);
+        let (id, name) = (d.id.clone(), d.name.clone());
+        let hides = Act::Set(Rc::new(move |c| drop(c.bar.hidden_devices.insert(id.clone(), name.clone()))));
+        ui.icon_button(rect(hide.right() - HIDE + 6.0, hide.cy() - HIDE / 2.0, HIDE, HIDE), g::HIDE, tr("Hide from the bar"), hides).detail = d.name.clone();
+        q.cut_right(6.0);
         ui.p.icon(charge_glyph(d.kind), q.cut_left(22.0), 18.0, c.text);
         q.cut_left(12.0);
         let note = match d.percent {

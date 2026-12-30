@@ -3,6 +3,203 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.14.2
+
+### Что нового после Smooth RU 0.6.4
+
+- Перенесены изменения оригинального Smooth до 0.14.1 включительно. Доступны версии для Windows x64 и ARM64.
+- Файлы, папки и текст можно отправлять по локальной сети на другой компьютер с Smooth или устройство с LocalSend. Включите «Настройки → Телефон → Отправить файлы». Для незнакомых устройств требуется подтверждение.
+- Панель можно поставить сбоку, объединить её элементы в один блок или настроить отдельно для каждого монитора. Добавлены виртуальные рабочие столы, индикатор нагрузки на видеокарту и значки уведомлений на приложениях.
+- Появились живые обои, анимация сворачивания окон, поиск с фильтрами и отдельное окно быстрого запуска. Улучшены сенсорное управление и работа панели после выхода из сна.
+
+### Особенности Smooth RU
+
+- Папки из 0.6.4 переносятся автоматически. Чтобы создать папку, перетащите приложение на другое или выберите «Новая папка» в контекстном меню закреплённого приложения.
+- Сохранены плавное перемещение папок, прокрутка у края сетки, миниатюры окон из трея и перелистывание колёсиком.
+- Молния рядом со значком Smooth по-прежнему запускает выбранные BAT-файлы Zapret. Правой кнопкой можно изменить список. Сами сценарии в комплект не входят.
+- Обновлены русские переводы. Остались русские команды для будильников и таймеров. Обновления поступают из Dvoenie/smooth-ru.
+
+## 0.14.1
+
+### New
+
+- **Send files to your other PCs.** Drag files or folders onto the new island *Send files*, drop them on the name of the other PC, and they arrive there in *Downloads*. Copied text goes the same way. Both PCs need Smooth and the same network. There is no account and no server between them, and the way is encrypted. Switch it on under *Settings, Phone, Send files*.
+- The other PC asks first, in the pill. A device you trust sends without a question.
+- Phones, Macs and Linux PCs can take part with the free app LocalSend. Smooth itself does not need it. Your Android phone still works with KDE Connect as before.
+
+### Fixed
+
+- After the screen was off or locked, the bar could stay narrow, with everything on it squeezed together. It gets its full width back when the screen wakes up.
+- Opening a file or folder from a message now opens exactly that one, never a program with the same name beside it.
+- A shortcut that arrives or is downloaded shows a plain icon in the message, so your PC does not fetch one from a place the shortcut names.
+- Loading a settings file keeps your own name for *Send files* and the devices you trust.
+
+## 0.13.1
+
+### Better
+
+- The quick settings no longer repeat the charge of your mouse, headphones and other devices when *Device charge* is already on the bar. Without that island they still show it.
+
+## 0.13.0
+
+### New
+
+- 22 more languages, 38 in all: Bengali, Bulgarian, Catalan, Croatian, Danish, Dutch, Estonian, Finnish, Greek, Hindi, Indonesian, Kazakh, Latvian, Lithuanian, Norwegian, Romanian, Serbian, Slovak, Slovenian, Swedish, Thai and Ukrainian. Smooth takes the language of Windows, or choose one under *Settings, General*. If a word sounds wrong in yours, please open an issue.
+
+### Better
+
+- Some texts, such as those of the alarms and the recycle bin, still showed in English in most languages. They are translated now.
+- Long descriptions in the settings go on in a second line instead of being cut off.
+
+### Fixed
+
+- Text you send from your phone with *Send clipboard* arrives on the PC, ready to paste and in the stash. So do text and links you share from the phone. Before, only files came through.
+- Timers in Bengali and Thai understand the word for hour.
+
+## 0.12.0
+
+### New
+
+- The whole bar can be one piece. Choose *All in one* under *Settings, Bar, Merge islands*. You can still drag everything into the order you like, and the bar opens up only where a panel comes out. Right click it to put the whole bar on the left, in the middle or on the right.
+- Right click an island to put it on the left, in the middle or on the right. This takes the place of the choice under *Settings, Islands*.
+- *Stash*, *To do* and the other lists of the home panel can be hidden: right click their tab. *Settings, Home panel* brings them back.
+- The bar can stand upright at the left or the right edge of the screen.
+- Apps on the bar show badges, such as unread messages, and the progress of a copy or download. Drop files on an app to open them with it.
+- New islands: your virtual desktops and the graphics card. Both are off at first, see *Settings, Islands*.
+- Start has folders: drop one pinned app on another.
+- The bar and its panels work with a finger.
+
+### Better
+
+- A click on the app in front minimises its window, also when the app has several. The next click brings the same window back. Before, it went on to the next window. The Windows key with a number still does that, and resting on the icon shows all windows.
+- The music card is narrower while there are no lyrics.
+
+### Fixed
+
+- Smooth works on Windows 10 now. Before, the taskbar went away and no bar came.
+- If Smooth ever cannot draw its bar, it gives the taskbar back after a few seconds and tells you why.
+- In Alt+Tab with 3D cards the mouse wheel turns the cards wherever the pointer is. Before, it could move the page underneath.
+
+## 0.11.1
+
+### Fixed
+
+- Smooth no longer stops with "Entry Point Not Found" when it is started on Windows 10. It is still made for Windows 11, so some things may look different there.
+
+## 0.11.0
+
+### New
+
+- Wallpapers: seven still ones and sixteen that move, drawn by Smooth. Choose one under *Settings, Wallpaper*. *None* brings your own picture back.
+- The live wallpapers can follow the mouse and the music. Switch on *React to the mouse* and *React to music* on the same page, where you also set the frame rate. They rest while windows or a game cover them, and on battery unless you switch on *Move on battery*.
+- Islands can be on the left, in the middle or on the right of the bar. Drag them there, or choose under *Settings, Islands*. *As in Windows* under *Settings, Bar* puts Start and the apps on the left and the clock on the right, and *Lock the layout* keeps everything in its place.
+- With several screens, each can have its own bar: none at all, hidden in its own way, or with fewer islands. Choose the screen at the top of *Settings, Bar* and *Settings, Islands*.
+- *Settings, Bar* sets how far the bar is from the edge, puts a strip of glass behind it, and can leave a thin line where it hides.
+- Quick settings have a page of their own, *Settings, Quick settings*, to choose the tiles and their order. New tiles are the dark mode of Windows, *Battery saver* and *Mute microphones*. VPN and airplane mode are now switched right there.
+- The Bluetooth list in quick settings shows how full headphones, mice, keyboards and controllers are, and connects headphones and speakers.
+- The language of the keyboard stands beside the clock as soon as you have more than one. A click lists them all. *Settings, Islands, Keyboard language* changes that, and *Name it in the pill* there takes the place of the old switch under *Notifications*.
+- The clock can show seconds and other dates, and you choose the symbols beside it, under *Settings, Islands*.
+- Drag a file onto an app on the bar and wait: its window comes forward, so that you can drop the file there.
+- Pointing at a preview can show the window whole. Switch on *Peek at windows* under *Settings, Apps and windows*. Windows that stay out of the taskbar can be shown there too.
+- Settings can be saved in a file and loaded from one, under *Settings, Privacy*.
+- The pill can show every new song for a moment. Switch it on under *Settings, Home panel, Music*.
+- Music can have an island of its own, with the cover, the title and moving waves. A click opens a card in the colours of the cover, with the player and, if you switch them on, large lyrics that follow the song. Click a line to jump there, if the player allows it. Choose its place under *Settings, Islands, Music*. The pill and the home panel then leave the music to it.
+- YouTube Shorts, Instagram Reels and TikTok: with *Smooth scrolling* on, one turn of the wheel is one video, slow or fast. Keep turning and the videos go on one at a time. Open comments on the right scroll as usual. Made for Chrome, Edge, Brave and browsers like them, not for Firefox or sites installed as apps. For this, Smooth reads the address bar of the browser while you turn the wheel over it. The address stays on your computer and is not saved.
+- Right click an island and choose *Hide from the bar*. *What is on the bar* in the same menu brings it back.
+- Hibernate is in the power menu where Windows offers it, and Shift with Restart opens the recovery options.
+- There is a version for ARM processors, `smooth-arm64.exe`, and *Settings, General, Install Smooth* puts Smooth among your apps.
+
+### Better
+
+- Search forgives one wrong letter, takes names without their accents, and puts first what you chose for the same letters before. It also finds programs that are only on your desktop, and tools of Windows such as Device Manager.
+- Dragging windows of Smooth, cards and sliders keeps step with the refresh rate of the screen.
+- Alt+Tab lists windows by when you last used them.
+- The card of the music island also shows lyrics that have no times, as plain text, and says so when a song has none.
+- The size is a slider from 70 to 150 %, under *Settings, General*.
+- Events and to-dos understand dates such as "Dentist 5 January", in every language.
+- The settings have new pages: *Islands*, *Apps and windows* and *Quick settings*. What was under *Bar* before is partly there now.
+
+### Fixed
+
+- Smooth could keep one core of the processor busy all the time after windows had been minimised. It rests again.
+- Smooth no longer keeps Windows writing to the disk while there are notifications.
+- Settings, to-dos and the clipboard list are no longer lost when another program holds their file.
+- The Windows key opens our Start also over a game or a program that runs as administrator.
+- Smooth starts on a fresh Windows, without anything else to install.
+
+## 0.10.0
+
+- New launcher: one field in the middle of the screen for apps, files, settings and sums. Alt+Space opens it. `> ipconfig` runs a command in a terminal, Ctrl+Enter runs it as administrator, and the up arrow brings back earlier ones. Names and paths such as `regedit` or `%appdata%` open too. Under *Settings, Shortcuts, Launcher* you can switch it off or take Ctrl+Space, which programs that need it themselves keep. The shortcut is off in games.
+- With several monitors, dragging a widget on one bar no longer moves the same widget on the others.
+
+## 0.9.0
+
+- New widget for the bar with two buttons: one mutes every microphone, one mutes the sound. A muted one is red and crossed out. Add it under *Settings, Bar, Islands*, *Microphone and sound*.
+- The file search in Start can sort and narrow down: by date, size, type, folder and drive. Type `type:picture changed:week sort:new`, `size:>1gb` or `in:Documents not:backup`, with or without other words. *Settings, Start and search, Filter buttons* adds buttons for it under the search field.
+- Islands of the bar can share one capsule: drop one onto another to join them, and drag it out to separate it. Switch it on under *Settings, Bar, Merge islands*.
+- Smooth can show the language of the keyboard for a moment when you switch it, with Win and Space or any other shortcut. Switch it on under *Settings, Notifications*.
+- Alarms can be named and renamed. Click an alarm and type its name above the days.
+- All pages of the settings scroll smoothly, not only the page *Scrolling*. It follows the switch *Scroll smoothly*.
+
+## 0.8.1
+
+- The limits of Claude are right again. Once *Claude Code* is chosen under *Settings, AI limits*, Smooth asks it for them every ten minutes, and again when you open the panel. That uses nothing of your plan. Before, the numbers could be hours old.
+- A session of Claude is no longer shown as full only because the last known number is old.
+
+## 0.8.0
+
+### New
+
+- Windows can be drawn into the bar like a genie when you minimise them, and come out of it again when you open them. Choose *Genie* under *Settings, Appearance, Motion, Minimise effect*, with a speed of its own. Off until you do. A click on the bar also plays it for a window that is open behind another.
+- A gear on the bar opens the settings and closes them again. Turn on *Settings* under *Settings, Bar, Islands*.
+- Devices can be left out of the device charge: click the crossed out eye beside one. *Show again* under *Settings, Bar, Islands* brings it back.
+- A click on a notification of Claude opens the session it is about.
+- The 3D cards of Alt+Tab have a thin outline around the chosen window, and slide on a little when you move through them.
+
+### Better
+
+- Panels open and close more smoothly with the *Liquid* background, because the glass is blurred once for all of them.
+- Sliders in the settings follow the mouse without a stutter. *Tint*, *Blur*, *Edge*, *Colour fringe*, *Stretch* and the icon size show their effect when you pause or let go.
+- The speeds are plain sliders with their value in percent, and the waits show their milliseconds. They no longer stick at certain places.
+
+### Fixed
+
+- The bar no longer closes and opens over and over while *Keep space for the bar* is on.
+- The bar no longer stops taking clicks now and then.
+- An app that Windows knows by two shortcuts, as some browsers do, no longer gets two icons on the bar.
+- Window previews no longer show a strip of the invisible border.
+
+## 0.7.0
+
+### New
+
+- Spaces keep the windows you have open as a set and bring them back in their places, on every screen. Save one under *Settings, Spaces*, and open it with Alt and its number, by typing its name in Start, or from the bar once you switch on *Spaces* under *Settings, Bar, Islands*. A space can also arrange its windows in halves, thirds, quarters or one large and two small. It opens the apps, not the files that were in them.
+- Smooth can open your apps again after a restart, in their old places. *Settings, Spaces, Open apps again after a restart* has *Ask* and *Always*. It is off until you choose one, and unsaved work does not come back.
+- Windows can be arranged side by side: with Alt+0 on the screen you are on, or by themselves whenever one opens or closes. Both are off until you switch them on under *Settings, Spaces, Tiling*, where you also choose the layout, the gap, the screens and the apps to leave out.
+- Six tools: a stopwatch with laps, a calculator, notes with checklists, notebooks and reminders, habits, subscriptions with their cost per month, and mail. Put them in the home panel under *Settings, Home panel, Tools*, or on the bar under *Settings, Bar, Islands*. They are off until you do.
+- Your mail in one list: read it, mark it as read or unread, and get told when something new comes. Add a mailbox under *Settings, Weather and accounts, Mail* with an app password, which Windows keeps. You cannot write, answer or delete there, and Outlook.com and Microsoft 365 do not work. Login codes that come by mail are offered like all others.
+- Your Android phone can join in, through the free app KDE Connect: its notifications with replies and buttons, files both ways, its charge, and who is calling, with a button that silences it. Off until you switch it on under *Settings, Phone*.
+- A call on this computer can show in the pill, with the app, the time and a button that mutes the microphone in Windows. Off until you switch on *Show calls* under *Settings, Notifications*, where you also choose the apps.
+- Lyrics move along with the song in the home panel. They come from lrclib.net, which gets the title, artist, album and length of the song. Off until you switch them on under *Settings, Home panel*.
+- The player has four looks: *Classic* as before, *Waves*, *Picture* and *Compact*, under *Settings, Home panel, Player*.
+- Alt+Tab can show the windows as *3D cards*, under *Settings, Appearance, Look of Alt+Tab*. The card under the pointer lifts, a click switches to it, a middle click closes it, and the wheel turns the cards. You can also pull them with the mouse and let them run on. *Pull* sets how far they go, and all the way left turns that off.
+- Speed is a slider now, from relaxed to at once. Alt+Tab, panels, menus, the bar, notifications and previews can each have a speed of their own, and you choose how long Alt+Tab, the bar and the previews wait. All of it is under *Settings, Appearance, Motion*.
+- You choose the tiles in quick settings: *Settings, Bar, Quick settings, Tiles*. New ones are the hotspot, VPN, airplane mode and recording the screen. The hotspot is switched right there, the others open what Windows has for them.
+- The settings have a search. Type a word at the top left, and click what you find to go straight to it.
+- Turn the wheel over an app on the bar to change the volume of that app alone, or over the volume in quick settings to change that of the computer.
+- A right click on an empty spot of the desktop can open a menu of Smooth. Off until you switch it on under *Settings, Appearance, Desktop*.
+- Three mouse pointers in the colours of your theme, up to three times as large, under *Settings, Appearance, Mouse pointer*. The one of Windows comes back as soon as you switch them off or Smooth ends.
+
+### Better
+
+- Alt+Tab opens sooner.
+- Brightness, volume and the sliders in the settings show their value.
+- When a window closes in Alt+Tab or in a preview, the view keeps its size while you are in it.
+
+### Fixed
+
+- Islands on the bar can be moved while a panel is open, and the pill can be moved too.
+
 ## 0.6.4
 
 ### Плавное перемещение папок в меню «Пуск»

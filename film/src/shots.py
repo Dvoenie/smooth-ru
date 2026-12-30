@@ -1,4 +1,3 @@
-# Pictures of the made-up windows, by Edge without a window.
 import asyncio, os
 from playwright.async_api import async_playwright
 

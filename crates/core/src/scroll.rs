@@ -1,5 +1,5 @@
 use crate::config::{Feel, Reach, Scroll};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const LINES: f64 = 3.0;
 const FULL_NOTCH: i32 = 60;
@@ -72,6 +72,77 @@ pub fn file_name(path: &str) -> &str {
 pub fn is(name: &str, path: &str) -> bool {
     let (name, path) = (plain(name), plain(path));
     name == path || name == file_name(&path)
+}
+
+const BROWSERS: [&str; 7] = ["chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe", "chromium.exe", "thorium.exe"];
+pub fn is_browser(path: &str) -> bool {
+    BROWSERS.iter().any(|b| is(b, path))
+}
+
+const ONE_BY_ONE: [&str; 7] = ["youtube.com/shorts", "instagram.com/reels", "tiktok.com/", "tiktok.com/foryou", "tiktok.com/following", "tiktok.com/friends", "tiktok.com/*/video"];
+pub fn one_by_one(address: &str) -> Option<bool> {
+    let a = address.trim().to_lowercase();
+    let a = a.split_once("://").map_or(a.as_str(), |x| x.1);
+    let a = ["www.", "m."].iter().find_map(|s| a.strip_prefix(s)).unwrap_or(a);
+    let parts = |s: &str| s.split(['?', '#']).next().unwrap_or_default().split('/').filter(|p| !p.is_empty()).map(String::from).collect::<Vec<_>>();
+    let here = parts(a);
+    let fits = |page: &&str| {
+        let want = parts(page);
+        let long = if page.ends_with('/') { here.len() == want.len() } else { here.len() >= want.len() };
+        long && want.iter().zip(&here).all(|(w, h)| w == "*" || w == h)
+    };
+    ONE_BY_ONE.iter().any(fits).then_some(here.len() > 1)
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Jumps {
+    last: Option<Instant>,
+    jumped: Option<Instant>,
+    begun: Option<Begun>,
+    done: bool,
+    bank: i32,
+    beside_too: bool,
+}
+#[derive(Clone, Debug)]
+struct Begun {
+    at: Instant,
+    address: String,
+    beside: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Jump {
+    Now,
+    Wait,
+    Free,
+}
+impl Jumps {
+    const PAUSE: Duration = Duration::from_millis(150);
+    const SETTLED: Duration = Duration::from_millis(350);
+    const NAMED: Duration = Duration::from_millis(600);
+    const ON_AND_ON: Duration = Duration::from_millis(700);
+
+    pub fn turn(&mut self, delta: i32, beside: bool, address: &str, now: Instant) -> Option<Jump> {
+        let named = one_by_one(address)?;
+        let since = |t: Option<Instant>| t.map(|t| now.saturating_duration_since(t));
+        if since(self.last.replace(now)).is_none_or(|d| d >= Self::PAUSE) {
+            if let Some(b) = self.begun.as_ref().filter(|b| b.beside && now.saturating_duration_since(b.at) >= Self::NAMED) {
+                self.beside_too = b.address != address;
+            }
+            self.begun = Some(Begun { at: now, address: address.into(), beside });
+            (self.done, self.bank) = (false, 0);
+        }
+        if beside && named && !self.beside_too {
+            return Some(Jump::Free);
+        }
+        self.bank += delta;
+        let rested = since(self.jumped);
+        let may = rested.is_none_or(|d| d >= if self.done { Self::ON_AND_ON } else { Self::SETTLED });
+        if !may || self.bank.abs() < FULL_NOTCH {
+            return Some(Jump::Wait);
+        }
+        (self.jumped, self.done, self.bank) = (Some(now), true, 0);
+        Some(Jump::Now)
+    }
 }
 
 impl Scroll {
@@ -414,6 +485,61 @@ mod tests {
         }
         let texts = Dial::ALL.map(|d| d.text(&Feel::default()).unwrap());
         assert_eq!(texts, ["100%", "100%", "2.0x", "20 ms"]);
+    }
+    #[test]
+    fn pages_with_one_video_after_the_other() {
+        for a in [
+            "youtube.com/shorts/9NLCqF6q8-g",
+            "https://www.youtube.com/shorts/x?feature=share",
+            "instagram.com/reels/DhQu/",
+            "https://www.instagram.com/reels",
+            "tiktok.com",
+            "https://www.tiktok.com/?lang=en",
+            "www.tiktok.com/foryou",
+            "tiktok.com/@somebody/video/71",
+        ] {
+            assert!(one_by_one(a).is_some(), "{a}");
+        }
+        for a in [
+            "",
+            "shorts",
+            "youtube.com",
+            "youtube.com/@somebody/shorts",
+            "youtube.com/watch?v=/shorts/",
+            "instagram.com",
+            "instagram.com/somebody/reels/",
+            "tiktok.com/@somebody",
+            "tiktok.com/explore",
+            "google.com/search?q=youtube.com/shorts",
+        ] {
+            assert!(one_by_one(a).is_none(), "{a}");
+        }
+    }
+    #[test]
+    fn a_turn_is_one_video() {
+        let start = Instant::now();
+        let count = |j: &mut Jumps, from: u64, notches: u64, gap: u64, delta: i32, beside: bool, address: &str| {
+            let all = (0..notches).filter_map(|n| j.turn(delta, beside, address, start + Duration::from_millis(from + n * gap)));
+            let all: Vec<Jump> = all.collect();
+            (all.iter().filter(|x| **x == Jump::Now).count(), all.iter().filter(|x| **x == Jump::Free).count())
+        };
+        let short = |n: u8| format!("youtube.com/shorts/{n}");
+        let mut j = Jumps::default();
+        assert_eq!(count(&mut j, 0, 5, 40, -120, false, &short(1)), (1, 0));
+        assert_eq!(count(&mut j, 450, 3, 40, -120, false, &short(2)), (1, 0));
+        assert_eq!(count(&mut j, 5000, 20, 60, -120, false, &short(3)), (2, 0), "on and on");
+        assert_eq!(count(&mut j, 9000, 10, 10, -30, false, &short(4)), (1, 0), "a fine wheel");
+        assert_eq!(count(&mut j, 9250, 6, 40, -120, false, &short(5)), (1, 0), "a turn that begins too soon waits");
+        assert_eq!(count(&mut Jumps::default(), 0, 1, 1, -120, false, "youtube.com"), (0, 0));
+
+        let mut j = Jumps::default();
+        assert_eq!(count(&mut j, 0, 5, 40, -120, true, &short(1)), (0, 5), "not known yet");
+        assert_eq!(count(&mut j, 2000, 5, 40, -120, true, &short(2)), (1, 0), "it was the video");
+        assert_eq!(count(&mut j, 4000, 5, 40, -120, true, &short(3)), (1, 0));
+        assert_eq!(count(&mut j, 6000, 9, 40, -120, true, &short(3)), (0, 9), "the comments are open now");
+        assert_eq!(count(&mut j, 8000, 3, 40, -120, false, &short(3)), (1, 0));
+        assert_eq!(count(&mut j, 9000, 9, 40, -120, true, &short(4)), (0, 9), "and still are");
+        assert_eq!(count(&mut j, 12_000, 5, 40, -120, true, "tiktok.com/foryou"), (1, 0), "has no comments beside it");
     }
     #[test]
     fn nonsense_is_repaired() {

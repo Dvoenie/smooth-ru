@@ -1,4 +1,3 @@
-# Pictures used inside the interface: a record cover, a face and a notes icon. All drawn here.
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from scipy.ndimage import gaussian_filter as G
@@ -17,7 +16,6 @@ n = 640
 y, x = np.mgrid[0:n, 0:n] / n
 c = lambda h: np.array([int(h[i : i + 2], 16) for i in (1, 3, 5)]) / 255.0
 rng = np.random.default_rng(4)
-# cover: northern lights over a lake
 sky = mix(np.ones((n, n, 3)) * c('#0b1033'), np.ones((n, n, 3)) * c('#2b2a72'), ss(0.0, 0.62, y))
 
 
@@ -56,7 +54,6 @@ for b, a, s, col in [(0.655, 0.13, 16, '#161c4a'), (0.665, 0.07, 9, '#0a0e28')]:
     m = ((y > r) & (y < 0.648))[..., None]
     im = np.where(m, c(col), im)
 Image.fromarray((np.clip(im, 0, 1) ** 0.92 * 255).astype('u1')).save('film/art/cover.png')
-# face: a plain portrait-free monogram
 im = mix(np.ones((n, n, 3)) * c('#ffb27a'), np.ones((n, n, 3)) * c('#ff4f8b'), ss(0, 1, (x + y) / 2))
 im += 0.18 * np.exp(-(((x - 0.3) ** 2 + (y - 0.22) ** 2) / 0.06))[..., None]
 i = Image.fromarray((np.clip(im, 0, 1) * 255).astype('u1'))
@@ -65,7 +62,6 @@ f = ImageFont.truetype('C:/Windows/Fonts/SegUIVar.ttf', 330)
 f.set_variation_by_axes([600, 36])
 d.text((n / 2, n / 2 + 4), 'O', font=f, fill='white', anchor='mm')
 i.save('film/art/face.png')
-# notes icon
 k = 4
 N = 256 * k
 i = Image.new('RGBA', (N, N))

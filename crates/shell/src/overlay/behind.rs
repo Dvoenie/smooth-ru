@@ -56,7 +56,7 @@ impl Overlay {
     pub(super) fn glass(&self, now: Instant) -> Option<Rect> {
         let seen = |i: Island| self.side.shows(i) || self.carriers.iter().any(|c| c.0 == i && c.1.seen(now));
         let bar = self.bar.iter().filter(|b| seen(b.0)).map(|b| &b.1);
-        let rest = [&self.pop, &self.sheet, &self.menu, &self.tip, &self.notice, &self.cargo].into_iter().flatten().chain(self.leaving.iter().map(|l| &l.0));
+        let rest = [&self.pop, &self.folder, &self.sheet, &self.menu, &self.tip, &self.notice, &self.cargo].into_iter().flatten().chain(self.leaving.iter().map(|l| &l.0));
         let glass = bar.chain(rest).map(|s| &s.glass).filter(|g| g.visible() || g.leaving());
         area(glass.map(|g| (g.shape(now).rect, g.target().rect)), self.scale, self.style.amount.bend, (self.m.w as f32, self.m.h as f32))
     }
@@ -68,8 +68,11 @@ impl Overlay {
         let moving = now < self.moved + HOLD || self.surfaces().any(|s| s.glass.moving(now));
         let need = self.glass(now);
         let growing = moving || !self.leaving.is_empty();
-        let Some(desktop) = &mut self.desktop else { return };
-        let frame = frames();
+        let Some(desktop) = &mut self.desktop else {
+            self.behind_at = None;
+            return;
+        };
+        let frame = frames().unwrap_or(0);
         let taken = pictures();
         let stirs = stirs(frame.saturating_sub(self.frame), taken.saturating_sub(self.taken));
         if gone {

@@ -29,7 +29,7 @@ impl App {
     }
     pub(super) fn ask_weather(&self) {
         if let Some(t) = self.st.cfg.weather.spot() {
-            jobs::weather(&self.link, t);
+            jobs::weather(&self.link, t, self.st.cfg.weather.air);
         }
     }
     pub(super) fn forget_towns(&mut self) {
@@ -74,7 +74,7 @@ impl App {
             }
             self.forget_towns();
             self.later(Tick::Weather, 0);
-        } else if moved {
+        } else if moved || was.weather.air != now.weather.air {
             self.ask_weather();
         }
     }

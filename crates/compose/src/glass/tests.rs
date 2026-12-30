@@ -1,5 +1,5 @@
 use super::*;
-use smooth_motion::{Motion, Speed, Style};
+use smooth_motion::{Motion, Style};
 use windows::System::DispatcherQueueController;
 
 const SMALL: (f32, f32) = (180.0, 48.0);
@@ -14,7 +14,7 @@ fn stage() -> (DispatcherQueueController, Rc<Gfx>) {
     (queue, Gfx::new().unwrap())
 }
 fn motions() -> impl Iterator<Item = Motion> {
-    [Style::Springy, Style::Calm].into_iter().flat_map(|style| [Speed::Relaxed, Speed::Normal, Speed::Snappy].map(|speed| Motion { style, speed, reduced: false }))
+    [Style::Springy, Style::Calm].into_iter().flat_map(|style| [0.25, 0.5, 0.75].map(|place| Motion::new(style, place, false)))
 }
 fn sized((w, h): (f32, f32)) -> Shape {
     Shape { rect: rect(960.0 - w / 2.0, 1070.0 - h, w, h), radius: (h / 2.0).min(28.0) }
@@ -109,7 +109,7 @@ fn every_kind_of_glass_can_be_made() {
         let wall: CompositionBrush = picture.brush().cast().unwrap();
         for wall in [Some(&wall), None] {
             let desktop = crate::desktop::Desktop::new(&gfx, 0, (1920.0, 1080.0), wall, p.solid, p.haze).unwrap();
-            let mut style = GlassStyle::new(&gfx, Backdrop::Desktop(desktop.scene()), 1.5, 0.5).unwrap();
+            let mut style = GlassStyle::new(&gfx, Backdrop::Desktop(desktop.scene()), 1.5, (0.5, 1.0), (0.0, 1.0)).unwrap();
             style.liquid = Some(1.5);
             for all in [0.0, 1.0, 2.0] {
                 style.amount = Amount { blur: all, bend: all, fringe: all, flex: all };
@@ -128,7 +128,7 @@ fn every_kind_of_glass_can_be_made() {
             assert!(after.turn().iter().all(|a| a.settled(Instant::now())));
         }
         for backdrop in [Backdrop::Live, Backdrop::Solid, Backdrop::Wallpaper(wall)] {
-            let style = GlassStyle::new(&gfx, backdrop, 1.5, 0.5).unwrap();
+            let style = GlassStyle::new(&gfx, backdrop, 1.5, (0.5, 1.0), (0.0, 1.0)).unwrap();
             let glass = Glass::new(&gfx, (1920.0, 1080.0)).unwrap();
             glass.over().unwrap();
             glass.style(&style, &p).unwrap();

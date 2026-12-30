@@ -1,4 +1,3 @@
-//! A new version: what is new in it, and the button that brings it.
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
@@ -11,10 +10,8 @@ const W: f32 = 440.0;
 const PAD: f32 = 22.0;
 const HEAD: f32 = 46.0;
 const FOOT: f32 = 38.0;
-/// The notes scroll when there are more than fit in here.
 const NOTES: f32 = 280.0;
 
-/// Each note with its place in a column of this width, and the height of them all.
 fn places<'a>(sh: &Shared, r: &'a Release, w: f32) -> (Vec<(&'a Note, Rect)>, f32) {
     let mut y = 0.0;
     let list = r.notes.iter().enumerate().map(|(i, n)| {
@@ -31,7 +28,6 @@ fn places<'a>(sh: &Shared, r: &'a Release, w: f32) -> (Vec<(&'a Note, Rect)>, f3
     });
     (list.collect(), y)
 }
-/// Room for what went wrong, if something did.
 fn trouble(st: &State, sh: &Shared) -> f32 {
     match &st.update.stage {
         Stage::Failed(e) => 16.0 + sh.measure(e, 12.5, 400, Some(W - 2.0 * PAD)).1.ceil().min(68.0),
@@ -81,7 +77,6 @@ pub fn draw(ui: &mut Ui) {
         if !u.busy() {
             let label = tr("All changes");
             let w = ui.p.measure(label, 13.0, 600) + 26.0;
-            // The words, not the invisible button, line up with what is above.
             foot.x -= 13.0;
             foot.w += 13.0;
             ui.button(foot.cut_left(w), None, label, Kind::Quiet, Act::Url(r.page.clone()));
@@ -93,7 +88,6 @@ pub fn draw(ui: &mut Ui) {
         _ => None,
     };
     if let Some((v, label)) = part {
-        // The button has become as wide as the work is long, and fills up.
         let r = foot;
         let done = r.w * v;
         for (x, w, back, ink) in [(done, r.w - done, c.track, c.text), (0.0, done, c.accent, c.on_accent)] {
@@ -102,7 +96,8 @@ pub fn draw(ui: &mut Ui) {
             ui.center(label, r, 13.0, 600, ink);
             ui.p.unclip();
         }
-        ui.spot(r, label, 14.0, Act::None).glow = None;
+        let s = ui.spot(r, label, 14.0, Act::None);
+        (s.role, s.value, s.glow) = (Role::Progress, v, None);
         return;
     }
     let mut last = |label: &str, kind, act| {

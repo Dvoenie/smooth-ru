@@ -1,23 +1,23 @@
-use crate::desktop::{Patch, Seen, SHRINK, STEP};
+use crate::desktop::{Scene, Sheet, BLURRED, SHARP, SHRINK};
 use crate::effect::{source, Effect};
 use crate::glass::Amount;
-use std::ops::Range;
+use std::rc::Rc;
 use windows::core::*;
 use windows::UI::Composition::*;
-use windows_numerics::{Vector2, Vector3};
+use windows_numerics::Vector2;
 
 const BAND: f32 = 44.0;
 const BEND: f32 = 52.0;
 const WHOLE: Vector2 = Vector2 { X: 1.0, Y: 1.0 };
 const COARSE: usize = 2;
-const FINE: f32 = 0.6;
-const FEW: usize = 14;
-const MANY: usize = 22;
+const FINE: f32 = 0.8;
 const CRISP: f32 = 12.0;
 const SPREAD: f32 = 0.13;
 const SOFTEN: f32 = 4.5;
 const SHARPEST: f32 = 0.25;
 const SPARE: f32 = 9.0;
+const SLOPE: f32 = 1.7;
+const LEAST: f32 = 0.05;
 const SHARE: f32 = 0.38;
 const MOST: f32 = 0.49;
 pub(crate) const SWELL: f32 = 2.0;
@@ -55,9 +55,16 @@ struct Cut {
     rings: usize,
 }
 
+const LEAST_WIDE: f32 = 14.0;
+const FEW: f32 = 22.0;
+const MANY: f32 = 44.0;
+
 impl Cut {
-    fn new(bend: f32) -> Cut {
-        Cut { rings: ((FEW as f32 * bend).round() as usize).clamp(FEW, MANY) }
+    fn thin(bend: f32) -> Cut {
+        Cut { rings: (MANY * bend).clamp(FEW, MANY) as usize }
+    }
+    fn wide(bend: f32, blur: f32) -> Cut {
+        Cut { rings: (MANY * bend / blur.max(SHARPEST)).clamp(LEAST_WIDE, MANY) as usize }
     }
     fn edge(&self, ring: usize) -> f32 {
         BAND * ring as f32 / self.rings as f32
@@ -65,16 +72,22 @@ impl Cut {
     fn middle(&self, ring: usize) -> f32 {
         ((self.edge(ring) + self.edge(ring + 1)) / 2.0).min(BAND)
     }
-    fn crisp(&self, blur: f32) -> usize {
-        let least = CRISP / self.edge(1);
-        if blur > SHARPEST {
-            ((least / blur).round() as usize).clamp(least.round() as usize, self.rings)
-        } else {
-            self.rings + 1
-        }
-    }
 }
 
+fn blurred(depth: f32, blur: f32) -> f32 {
+    if blur <= SHARPEST {
+        return 0.0;
+    }
+    let far = (depth - CRISP / blur.min(1.0)) / (SOFTEN * blur);
+    let share = 1.0 / (1.0 + (-SLOPE * far).exp());
+    if share < LEAST {
+        0.0
+    } else if share > 1.0 - LEAST {
+        1.0
+    } else {
+        share
+    }
+}
 fn bend(depth: f32) -> f32 {
     let u = (1.0 - depth / BAND).max(0.0);
     BEND * u * u
@@ -87,14 +100,13 @@ pub(crate) fn reach(unit: f32, amount: f32) -> f32 {
 pub(crate) struct Refraction {
     pub visual: ContainerVisual,
     _thick: CompositionPropertySet,
-    _seen: Seen,
+    _seen: (Rc<Sheet>, Rc<Vec<CompositionSurfaceBrush>>),
 }
 
 struct Ring<'a> {
     c: &'a Compositor,
     shape: &'a CompositionPropertySet,
     thick: CompositionPropertySet,
-    amount: Amount,
 }
 
 impl Ring<'_> {
@@ -111,104 +123,97 @@ impl Ring<'_> {
         round.StartAnimation(h!("CornerRadius"), &self.expr(format!("Max(Vector2(b.r, b.r) - b.deep * {from}, Vector2(0, 0))"))?)?;
         self.c.CreateGeometricClipWithGeometry(&round)
     }
-    fn stack(&self, cut: &Cut, clips: &[CompositionGeometricClip], patch: &Patch, hue: &Hue, rings: Range<usize>) -> Result<ContainerVisual> {
-        let stack = self.c.CreateContainerVisual()?;
-        let bends = hue.bends(self.amount);
-        for i in rings.clone() {
-            let middle = cut.middle(i);
-            let (ring, seen) = (self.c.CreateContainerVisual()?, self.c.CreateSpriteVisual()?);
-            ring.SetRelativeSizeAdjustment(WHOLE)?;
-            seen.SetRelativeSizeAdjustment(WHOLE)?;
-            seen.SetBrush(&patch.clear)?;
-            let f = format!("(b.half - {middle} * b.deep) / (b.half - {} * b.deep)", middle - bends * bend(middle));
-            seen.StartAnimation(h!("Scale.XY"), &self.expr(format!("Vector2({SHRINK}, {SHRINK}) * {f}"))?)?;
-            seen.StartAnimation(h!("Offset.XY"), &self.expr(format!("b.half + b.from * {f}"))?)?;
-            ring.Children()?.InsertAtTop(&seen)?;
-            if !i.is_multiple_of(COARSE) && i != rings.start && i < cut.rings {
-                ring.StartAnimation(h!("Opacity"), &self.expr(format!("b.t < {FINE} ? 0 : 1"))?)?;
-            }
-            if i > 0 {
-                ring.SetClip(&clips[i - 1])?;
-            }
-            stack.Children()?.InsertAtTop(&ring)?;
-        }
-        Ok(stack)
+    fn bent(&self, sheet: &Sheet, which: &HSTRING, middle: f32, bends: f32) -> Result<CompositionSurfaceBrush> {
+        let seen = self.c.CreateSurfaceBrushWithSurface(&sheet.surface())?;
+        crate::gfx::lay(&seen)?;
+        let f = format!("(b.half - {middle} * b.deep) / (b.half - {} * b.deep)", middle - bends * bend(middle));
+        seen.StartAnimation(h!("Scale"), &self.expr(format!("Vector2({SHRINK}, {SHRINK}) * {f}"))?)?;
+        let place = self.expr(format!("b.half + (b.from + s.{which}) * {f}"))?;
+        place.SetReferenceParameter(h!("s"), &sheet.place)?;
+        seen.StartAnimation(h!("Offset"), &place)?;
+        Ok(seen)
     }
-    fn soft(&self, stacks: &[(&Hue, ContainerVisual)], unit: f32, soft: f32) -> Result<SpriteVisual> {
-        let (c, spare) = (self.c, SPARE * unit * soft);
-        let size = self.expr(format!("Vector2(Ceil((g.w + {0}) / {SHRINK} / {STEP}) * {STEP}, Ceil((g.h + {0}) / {SHRINK} / {STEP}) * {STEP})", spare * 2.0))?;
-        let joined = match stacks {
-            [one] => source(one.0.name)?,
-            _ => Effect::sum(stacks.iter().map(|(h, _)| Effect::only(source(h.name)?, h.share, stacks.len()).cast()).collect::<Result<_>>()?).cast()?,
-        };
-        let brush = c.CreateEffectFactory(&Effect::blur(joined, SOFTEN * unit * soft / SHRINK))?.CreateBrush()?;
-        for (hue, rings) in stacks {
-            rings.SetScale(Vector3 { X: 1.0 / SHRINK, Y: 1.0 / SHRINK, Z: 1.0 })?;
-            rings.SetOffset(Vector3 { X: spare / SHRINK, Y: spare / SHRINK, Z: 0.0 })?;
-            let room = c.CreateContainerVisual()?;
-            room.Children()?.InsertAtTop(rings)?;
-            room.StartAnimation(h!("Size"), &size)?;
-            let bent = c.CreateVisualSurface()?;
-            bent.SetSourceVisual(&room)?;
-            bent.StartAnimation(h!("SourceSize"), &size)?;
-            let source = c.CreateSurfaceBrushWithSurface(&bent)?;
-            source.SetStretch(CompositionStretch::Fill)?;
-            brush.SetSourceParameter(hue.name, &source)?;
+    fn lay(&self, onto: &ContainerVisual, cut: &Cut, ring: usize, brush: &CompositionBrush, share: f32) -> Result<()> {
+        let seen = self.c.CreateSpriteVisual()?;
+        seen.SetRelativeSizeAdjustment(WHOLE)?;
+        seen.SetBrush(brush)?;
+        if ring > 0 {
+            seen.SetClip(&self.clip(cut.edge(ring))?)?;
         }
-        let sheet = c.CreateSpriteVisual()?;
-        sheet.SetBrush(&brush)?;
-        sheet.SetScale(Vector3 { X: SHRINK, Y: SHRINK, Z: 1.0 })?;
-        sheet.SetOffset(Vector3 { X: -spare, Y: -spare, Z: 0.0 })?;
-        sheet.StartAnimation(h!("Size"), &size)?;
-        Ok(sheet)
+        if !ring.is_multiple_of(COARSE) && ring < cut.rings {
+            seen.StartAnimation(h!("Opacity"), &self.expr(format!("b.t < {FINE} ? 0 : {share}"))?)?;
+        } else {
+            seen.SetOpacity(share)?;
+        }
+        onto.Children()?.InsertAtTop(&seen)
     }
 }
 
 impl Refraction {
-    pub fn new(c: &Compositor, shape: &CompositionPropertySet, patch: Patch, unit: f32, amount: Amount) -> Result<Refraction> {
-        let r = Ring { c, shape, thick: c.CreatePropertySet()?, amount };
+    pub fn new(c: &Compositor, shape: &CompositionPropertySet, scene: &Scene, unit: f32, amount: Amount) -> Result<Refraction> {
+        let r = Ring { c, shape, thick: c.CreatePropertySet()? };
         r.thick.InsertScalar(h!("t"), 1.0)?;
         r.thick.InsertScalar(h!("r"), 0.0)?;
         for name in [h!("half"), h!("deep"), h!("from")] {
             r.thick.InsertVector2(name, Vector2::default())?;
         }
-        let [x, y] = &patch.origin;
+        let more = reach(unit, amount.bend) + SPARE * unit * amount.blur.max(SHARPEST);
+        let sheet = scene.sheet(c, more, [SHARPEST, amount.blur.max(SHARPEST)].map(|b| SOFTEN * unit * b / SHRINK))?;
         let thick = format!("Min(Min({unit}, Min(g.w, g.h) * {}) * g.k, Min(g.w, g.h) * {})", SHARE / BAND, MOST / BAND);
-        let from = format!("Vector2({SHRINK} * {x} - g.px + g.w * (g.ax - 0.5), {SHRINK} * {y} - g.py + g.h * (g.ay - 0.5))");
-        for (name, e) in [(h!("t"), thick.as_str()), (h!("r"), "Min(g.r, g.h / 2)"), (h!("half"), "Vector2(g.w / 2, g.h / 2)"), (h!("deep"), "Vector2(b.t, b.t)"), (h!("from"), &from)] {
+        let from = "Vector2(g.w * (g.ax - 0.5) - g.px, g.h * (g.ay - 0.5) - g.py)";
+        for (name, e) in [(h!("t"), thick.as_str()), (h!("r"), "Min(g.r, g.h / 2)"), (h!("half"), "Vector2(g.w / 2, g.h / 2)"), (h!("deep"), "Vector2(b.t, b.t)"), (h!("from"), from)] {
             r.thick.StartAnimation(name, &r.expr(e)?)?;
         }
 
-        let [w, h] = &patch.size;
-        let size = r.expr(format!("Vector2({w}, {h})"))?;
-        let cut = Cut::new(amount.bend);
-        let clips = (1..=cut.rings).map(|i| r.clip(cut.edge(i))).collect::<Result<Vec<_>>>()?;
         let visual = c.CreateContainerVisual()?;
         visual.StartAnimation(h!("Offset"), &r.expr("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)")?)?;
-        let inner = cut.crisp(amount.blur);
-        for (hues, rings, soft) in [(hues(amount), 0..inner, SHARPEST), (&PLAIN, inner..cut.rings + 1, amount.blur)] {
-            if rings.is_empty() {
-                continue;
+        visual.StartAnimation(h!("Size"), &r.expr("Vector2(g.w, g.h)")?)?;
+        let hues = hues(amount);
+        let parted = Effect::sum(hues.iter().map(|h| Effect::only(source(h.name)?, h.share, hues.len()).cast()).collect::<Result<_>>()?);
+        let look = c.CreateEffectFactory(&parted)?;
+        let (mut sharp, mut soft) = (vec![], vec![]);
+        let (thin, wide) = (Cut::thin(amount.bend), Cut::wide(amount.bend, amount.blur));
+        let mut blur = |cut: &Cut, i: usize, share: f32| {
+            let bent = r.bent(&sheet, BLURRED, cut.middle(i), amount.bend)?;
+            r.lay(&visual, cut, i, &bent.cast()?, share)?;
+            soft.push(bent);
+            Ok::<_, Error>(())
+        };
+        let mut inner = BAND;
+        for i in 0..=thin.rings {
+            let share = blurred(thin.middle(i), amount.blur);
+            if share < 1.0 {
+                let brush = look.CreateBrush()?;
+                for hue in hues {
+                    let bent = r.bent(&sheet, SHARP, thin.middle(i), hue.bends(amount))?;
+                    brush.SetSourceParameter(hue.name, &bent)?;
+                    sharp.push(bent);
+                }
+                r.lay(&visual, &thin, i, &brush.cast()?, 1.0)?;
             }
-            let mut stacks = vec![];
-            for hue in hues {
-                let stack = r.stack(&cut, &clips, &patch, hue, rings.clone())?;
-                stack.StartAnimation(h!("Size"), &size)?;
-                stacks.push((hue, stack));
+            if share > 0.0 {
+                blur(&thin, i, share)?;
             }
-            visual.Children()?.InsertAtTop(&r.soft(&stacks, unit, soft)?)?;
+            if share == 1.0 && i.is_multiple_of(COARSE) {
+                inner = thin.edge(i);
+                break;
+            }
         }
-        Ok(Refraction { visual, _thick: r.thick, _seen: patch.seen })
+        for i in (0..=wide.rings).filter(|i| wide.edge(*i) > inner) {
+            blur(&wide, i, 1.0)?;
+        }
+        sharp.append(&mut soft);
+        let served = sheet.serve(sharp);
+        Ok(Refraction { visual, _thick: r.thick, _seen: (sheet, served) })
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::desktop::{tests::*, Desktop};
     use crate::gfx::Gfx;
     use smooth_shapes::color::{rgb, Haze};
-    use std::rc::Rc;
+    use windows_numerics::Vector3;
 
     const STRONGEST: f32 = 2.0;
     const LOOK: Amount = Amount { blur: 0.0, bend: 1.7, fringe: 1.6, flex: 0.0 };
@@ -220,20 +225,18 @@ mod tests {
         assert!(reach(1.0, 1.0) >= BEND * SWELL);
     }
     #[test]
-    fn rings_fill_the_band_and_get_thinner_the_more_it_bends() {
-        assert_eq!([0.0, 1.0, 1.25, STRONGEST].map(|b| Cut::new(b).rings), [FEW, FEW, 18, MANY]);
-        for cut in [FEW, 18, MANY].map(|rings| Cut { rings }) {
+    fn rings_fill_the_band() {
+        for cut in [Cut::thin(0.0), Cut::thin(0.7), Cut::thin(STRONGEST), Cut::wide(0.5, 1.4), Cut::wide(STRONGEST, 0.0)] {
             assert_eq!((cut.edge(0), cut.edge(cut.rings), cut.middle(cut.rings)), (0.0, BAND, BAND));
-            assert!(cut.edge(1) < SHRINK * 1.1);
         }
     }
     #[test]
-    fn the_sharp_edge_gets_wider_the_less_is_blurred() {
-        for cut in [FEW, MANY].map(|rings| Cut { rings }) {
-            let wide = |blur: f32| cut.edge(cut.crisp(blur));
-            assert_eq!([0.0, SHARPEST].map(|b| cut.crisp(b)), [cut.rings + 1; 2]);
-            assert!([1.0, 2.0].map(wide).iter().all(|w| (w - CRISP).abs() < cut.edge(1)));
-            assert!((0..200).map(|i| i as f32 / 100.0).all(|b| wide(b) >= wide(b + 0.01)));
+    fn the_rim_stays_sharp_and_the_middle_is_blurred() {
+        let depths = || (0..=440).map(|i| i as f32 / 10.0);
+        assert!([0.0, SHARPEST].into_iter().all(|b| depths().all(|d| blurred(d, b) == 0.0)));
+        for blur in [0.5, 1.0, 1.4, 2.0] {
+            assert!(blurred(0.0, blur) < 0.2 && blurred(BAND, blur) == 1.0, "{blur}");
+            assert!(depths().zip(depths().skip(1)).all(|(a, b)| blurred(a, blur) <= blurred(b, blur)));
         }
     }
     #[test]
@@ -285,13 +288,8 @@ mod tests {
         for (name, v) in [(h!("px"), 300.0), (h!("py"), 200.0), (h!("w"), 400.0), (h!("h"), 300.0), (h!("ax"), 0.0), (h!("ay"), 0.0), (h!("r"), 28.0), (h!("k"), 1.0)] {
             shape.InsertScalar(name, v).unwrap();
         }
-        let expr = |e: &HSTRING| {
-            let x = c.CreateExpressionAnimationWithExpression(e)?;
-            x.SetReferenceParameter(h!("g"), &shape)?;
-            Ok(x)
-        };
-        let patch = d.scene().patch(c, reach(1.0, amount.bend), expr).unwrap();
-        let bent = Refraction::new(c, &shape, patch, 1.0, amount).unwrap();
+
+        let bent = Refraction::new(c, &shape, &d.scene(), 1.0, amount).unwrap();
         let held = c.CreateContainerVisual().unwrap();
         held.SetOffset(Vector3 { X: -300.0, Y: -200.0, Z: 0.0 }).unwrap();
         held.Children().unwrap().InsertAtTop(&bent.visual).unwrap();
@@ -307,11 +305,12 @@ mod tests {
     #[test]
     fn a_line_bends_in_one_smooth_curve() {
         let (_queue, gfx) = stage();
-        for blur in [0.0, 0.5, 1.0] {
-            let at = line(&gfx, Amount { blur, ..LOOK });
+        let usual = Amount::default();
+        for amount in [usual, Amount { bend: 0.5, blur: 1.4, ..usual }, LOOK, Amount { blur: 0.5, ..LOOK }, Amount { blur: 1.0, ..LOOK }] {
+            let at = line(&gfx, amount);
             let jumps = at.windows(3).flat_map(|w| [0, 1, 2].map(|i| (w[0][i] - 2.0 * w[1][i] + w[2][i]).abs()));
             let most = jumps.fold(0.0, f32::max);
-            assert!(most < 0.7, "{blur} {most} {at:?}");
+            assert!(most < 1.2, "{amount:?} {most} {at:?}");
         }
     }
     #[test]

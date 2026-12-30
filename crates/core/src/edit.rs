@@ -1,10 +1,6 @@
-//! A single-line text field without the drawing. Positions count characters, not bytes.
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Preedit {
-    /// Text being composed by an input method, shown inline at the caret.
     pub text: String,
-    /// Caret position inside `text`, in characters.
     pub cursor: usize,
 }
 
@@ -12,10 +8,12 @@ pub struct Preedit {
 pub struct TextBox {
     pub text: String,
     pub caret: usize,
-    /// The other end of the selection.
     pub anchor: usize,
-    /// Active input-method composition, not yet committed to `text`.
     pub preedit: Option<Preedit>,
+    pub lines: bool,
+    past: Vec<(String, usize)>,
+    undone: Vec<(String, usize)>,
+    typed_to: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,10 +26,30 @@ pub enum Move {
     End,
 }
 
+fn is_accent(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}' | '\u{fe20}'..='\u{fe2f}')
+}
+fn joined(c: &[char], i: usize) -> bool {
+    if i == 0 || i >= c.len() {
+        return false;
+    }
+    let picture = |c: char| matches!(c, '\u{2190}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}');
+    let flag = |c: &char| matches!(c, '\u{1f1e6}'..='\u{1f1ff}');
+    match c[i] {
+        '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{20d0}'..='\u{20ff}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{e0020}'..='\u{e007f}' => true,
+        n if is_accent(n) => true,
+        n if c[i - 1] == '\u{200d}' => picture(n),
+        n => flag(&n) && c[..i].iter().rev().take_while(|c| flag(c)).count() % 2 == 1,
+    }
+}
+
 impl TextBox {
     pub fn new(text: &str) -> Self {
         let n = text.chars().count();
-        Self { text: text.into(), caret: n, anchor: n, preedit: None }
+        Self { text: text.into(), caret: n, anchor: n, ..Default::default() }
+    }
+    pub fn lines(text: &str) -> Self {
+        Self { lines: true, ..Self::new(&Self::clean_lines(text)) }
     }
     pub fn len(&self) -> usize {
         self.text.chars().count()
@@ -43,7 +61,7 @@ impl TextBox {
         self.preedit.as_ref().is_some_and(|p| !p.text.is_empty())
     }
     pub fn set(&mut self, text: &str) {
-        *self = Self::new(text);
+        *self = if self.lines { Self::lines(text) } else { Self::new(text) };
     }
     pub fn selection(&self) -> (usize, usize) {
         (self.caret.min(self.anchor), self.caret.max(self.anchor))
@@ -52,48 +70,54 @@ impl TextBox {
         let (a, b) = self.selection();
         self.text.chars().skip(a).take(b - a).collect()
     }
-    /// The text before a position, for measuring.
     pub fn before(&self, at: usize) -> String {
         self.text.chars().take(at).collect()
     }
-    /// Text as it should be drawn, with any active composition inserted at the caret.
     pub fn display_text(&self) -> String {
         let Some(p) = self.preedit.as_ref().filter(|p| !p.text.is_empty()) else {
             return self.text.clone();
         };
-        let tail: String = self.text.chars().skip(self.caret).collect();
-        self.before(self.caret) + &p.text + &tail
+        let (a, b) = self.selection();
+        let tail: String = self.text.chars().skip(b).collect();
+        self.before(a) + &p.text + &tail
     }
-    /// Caret position inside `display_text()`, in characters.
     pub fn display_caret(&self) -> usize {
         match self.preedit.as_ref().filter(|p| !p.text.is_empty()) {
-            Some(p) => self.caret + p.cursor.min(p.text.chars().count()),
+            Some(p) => self.selection().0 + p.cursor.min(p.text.chars().count()),
             None => self.caret,
         }
     }
-    /// Character range of the active composition inside `display_text()`.
     pub fn preedit_range(&self) -> Option<(usize, usize)> {
         let p = self.preedit.as_ref().filter(|p| !p.text.is_empty())?;
-        Some((self.caret, self.caret + p.text.chars().count()))
+        let a = self.selection().0;
+        Some((a, a + p.text.chars().count()))
     }
     fn clean_line(s: &str) -> String {
         s.trim_end_matches(['\r', '\n']).replace("\r\n", " ").chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
     }
-    /// Update the inline input-method composition. An empty string clears it.
+    fn clean_lines(s: &str) -> String {
+        s.replace("\r\n", "\n")
+            .chars()
+            .map(|c| {
+                if c == '\r' {
+                    '\n'
+                } else if c.is_control() && c != '\n' {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .collect()
+    }
     pub fn set_preedit(&mut self, s: &str, cursor: usize) {
         let clean = Self::clean_line(s);
         if clean.is_empty() {
             self.preedit = None;
             return;
         }
-        let (a, b) = self.selection();
-        if a != b {
-            self.replace(a, b, "");
-        }
         let n = clean.chars().count();
         self.preedit = Some(Preedit { text: clean, cursor: cursor.min(n) });
     }
-    /// Commit composed text from an input method and end the composition.
     pub fn commit_preedit(&mut self, s: &str) {
         self.preedit = None;
         if !s.is_empty() {
@@ -104,27 +128,55 @@ impl TextBox {
         self.preedit = None;
     }
     fn replace(&mut self, a: usize, b: usize, with: &str) {
+        if a == b && with.is_empty() {
+            self.preedit = None;
+            return;
+        }
+        self.keep(a, b, with);
         let tail: String = self.text.chars().skip(b).collect();
         self.text = self.before(a) + with + &tail;
         self.caret = a + with.chars().count();
         self.anchor = self.caret;
         self.preedit = None;
     }
+    fn keep(&mut self, a: usize, b: usize, with: &str) {
+        const STEPS: usize = 100;
+        if !self.lines {
+            return;
+        }
+        let mut c = with.chars();
+        let letter = a == b && c.next().is_some_and(|c| !c.is_whitespace()) && c.next().is_none();
+        if !(letter && self.typed_to == Some(a)) {
+            self.past.push((self.text.clone(), self.caret));
+            if self.past.len() > STEPS {
+                self.past.remove(0);
+            }
+        }
+        self.typed_to = letter.then_some(a + 1);
+        self.undone.clear();
+    }
+    pub fn undo(&mut self, again: bool) {
+        let (from, to) = if again { (&mut self.undone, &mut self.past) } else { (&mut self.past, &mut self.undone) };
+        let Some((text, caret)) = from.pop() else { return };
+        to.push((std::mem::replace(&mut self.text, text), self.caret));
+        self.typed_to = None;
+        self.place(caret, false);
+    }
     pub fn insert(&mut self, s: &str) {
-        // One line only: pasted line breaks become spaces.
-        let clean = Self::clean_line(s);
+        let clean = if self.lines { Self::clean_lines(s) } else { Self::clean_line(s) };
         let (a, b) = self.selection();
-        // Nothing that is typed here is longer; a whole log pasted by mistake is.
         const MOST: usize = 2000;
-        let clean: String = clean.chars().take(MOST.saturating_sub(self.len() - (b - a))).collect();
+        const MOST_LINES: usize = 200_000;
+        let most = if self.lines { MOST_LINES } else { MOST };
+        let clean: String = clean.chars().take(most.saturating_sub(self.len() - (b - a))).collect();
         self.replace(a, b, &clean);
     }
     fn to(&self, m: Move) -> usize {
         let c: Vec<char> = self.text.chars().collect();
         let mut i = self.caret;
         match m {
-            Move::Left => i.saturating_sub(1),
-            Move::Right => (i + 1).min(c.len()),
+            Move::Left => (0..i).rev().find(|&i| !joined(&c, i)).unwrap_or(0),
+            Move::Right => (i + 1..c.len()).find(|&i| !joined(&c, i)).unwrap_or(c.len()),
             Move::Start => 0,
             Move::End => c.len(),
             Move::WordLeft => {
@@ -151,7 +203,6 @@ impl TextBox {
         self.preedit = None;
         let (a, b) = self.selection();
         self.caret = match m {
-            // Arrow keys drop a selection at its edge.
             Move::Left if !select && a != b => a,
             Move::Right if !select && a != b => b,
             _ => self.to(m),
@@ -171,14 +222,16 @@ impl TextBox {
         self.preedit = None;
         (self.anchor, self.caret) = (0, self.len());
     }
-    /// Delete the selection, or what `m` jumps over.
     pub fn delete(&mut self, m: Move) {
         self.preedit = None;
         let (a, b) = self.selection();
         if a != b {
             return self.replace(a, b, "");
         }
-        let t = self.to(m);
+        let t = match m {
+            Move::Left if self.text.chars().nth(self.caret.wrapping_sub(1)).is_some_and(is_accent) => self.caret - 1,
+            _ => self.to(m),
+        };
         self.replace(t.min(self.caret), t.max(self.caret), "");
     }
 }
@@ -199,6 +252,26 @@ mod tests {
         assert_eq!((t.text.as_str(), t.caret), ("ół", 0));
     }
     #[test]
+    fn several_lines_stay_and_come_back() {
+        let mut t = TextBox::lines("a\r\nb");
+        assert_eq!(t.text, "a\nb");
+        t.insert("\rc\n");
+        assert_eq!((t.text.as_str(), t.caret), ("a\nb\nc\n", 6));
+        "xyz".chars().for_each(|c| t.insert(c.encode_utf8(&mut [0; 4])));
+        t.select_all();
+        t.insert("!");
+        t.undo(false);
+        assert_eq!(t.text, "a\nb\nc\nxyz");
+        t.undo(false);
+        assert_eq!((t.text.as_str(), t.caret), ("a\nb\nc\n", 6));
+        t.undo(true);
+        t.undo(true);
+        t.undo(true);
+        assert_eq!(t.text, "!");
+        t.set("d\ne");
+        assert_eq!(t.text, "d\ne");
+    }
+    #[test]
     fn selections() {
         let mut t = TextBox::new("one two three");
         t.go(Move::WordLeft, true);
@@ -214,6 +287,51 @@ mod tests {
         assert_eq!(t.text, "one 3");
         t.insert("a\r\nb");
         assert_eq!(t.text, "one a b3");
+    }
+    #[test]
+    fn an_emoji_is_one_sign() {
+        for sign in ["❤️", "👍🏽", "👨‍👩‍👧", "🏳️‍🌈", "🇧🇩", "1️⃣", "🏴󠁧󠁢󠁳󠁣󠁴󠁿", "😀"] {
+            let n = sign.chars().count();
+            let mut t = TextBox::new(&format!("a{sign}b"));
+            t.go(Move::Left, false);
+            t.go(Move::Left, false);
+            assert_eq!(t.caret, 1, "{sign}");
+            t.go(Move::Right, true);
+            assert_eq!((t.caret, t.selected().as_str()), (1 + n, sign));
+            t.place(1 + n, false);
+            t.delete(Move::Left);
+            assert_eq!((t.text.as_str(), t.caret), ("ab", 1), "{sign}");
+            t.insert(sign);
+            t.place(1, false);
+            t.delete(Move::Right);
+            assert_eq!((t.text.as_str(), t.caret), ("ab", 1), "{sign}");
+        }
+    }
+    #[test]
+    fn signs_next_to_each_other_stay_apart() {
+        for (text, left) in [("🇧🇩🇵🇱", "🇧🇩"), ("🇧🇩🇵🇱🇩🇪", "🇧🇩🇵🇱"), ("👍🏽👍🏽", "👍🏽"), ("👍❤️", "👍"), ("11", "1"), ("a🇧🇩", "a")]
+        {
+            let mut t = TextBox::new(text);
+            t.delete(Move::Left);
+            assert_eq!(t.text, left, "{text}");
+        }
+        let mut t = TextBox::new("क्\u{200d}ष");
+        t.delete(Move::Left);
+        assert_eq!(t.text, "क्\u{200d}");
+    }
+    #[test]
+    fn accents_behind_their_letter() {
+        let mut t = TextBox::new("cafe\u{301}s");
+        t.go(Move::Left, false);
+        t.go(Move::Left, false);
+        assert_eq!(t.caret, 3);
+        t.go(Move::Right, false);
+        assert_eq!(t.caret, 5);
+        t.delete(Move::Left);
+        assert_eq!((t.text.as_str(), t.caret), ("cafes", 4));
+        t.place(0, false);
+        t.delete(Move::Left);
+        assert_eq!((t.text.as_str(), t.caret), ("cafes", 0));
     }
     #[test]
     fn ime_composition_and_commit() {
@@ -234,17 +352,20 @@ mod tests {
         assert_eq!(t.preedit_range(), None);
     }
     #[test]
-    fn ime_replaces_selection_and_clears_on_cancel() {
+    fn ime_replaces_selection_only_on_commit() {
         let mut t = TextBox::new("hello world");
         t.go(Move::WordLeft, true);
         t.set_preedit("shi'jie", 3);
-        assert_eq!(t.text, "hello ");
         assert_eq!(t.display_text(), "hello shi'jie");
         assert_eq!(t.display_caret(), 9);
+        assert_eq!(t.preedit_range(), Some((6, 13)));
         t.end_preedit();
         assert!(!t.composing());
-        assert_eq!(t.display_text(), "hello ");
+        assert_eq!((t.display_text().as_str(), t.selected().as_str()), ("hello world", "world"));
         t.set_preedit("", 0);
         assert!(!t.composing());
+        t.set_preedit("shi'jie", 7);
+        t.commit_preedit("世界");
+        assert_eq!((t.text.as_str(), t.caret, t.selected().as_str()), ("hello 世界", 8, ""));
     }
 }

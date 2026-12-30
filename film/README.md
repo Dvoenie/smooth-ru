@@ -13,7 +13,7 @@ cargo build --release
 sh film/build.sh
 ```
 
-The result is in `film/out`, and the loop also becomes `docs/images/banner.webp`. A look at a part of it takes seconds:
+The result is in `film/out`, with the loop as `banner.webp`. A look at a part of it takes seconds:
 
 ```sh
 python film/src/still.py a.png 960 2 1.0 b4.2 b17        # single frames; b4.2 is the beat 4.2

@@ -63,13 +63,13 @@ impl Glass {
         }
         Ok(())
     }
-    pub(super) fn light(&self, col: Color, stops: &[(f32, f32)], slant: f32) -> Result<CompositionLinearGradientBrush> {
+    pub(super) fn light(&self, stops: &[(f32, Color)], slant: f32) -> Result<CompositionLinearGradientBrush> {
         let c = &self.gfx.compositor;
         let b = c.CreateLinearGradientBrush()?;
         b.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         b.SetEndPoint(Vector2 { X: slant, Y: 1.0 })?;
-        for (at, k) in stops {
-            b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(*at, ui_color(col.alpha(col.a * k)))?)?;
+        for (at, col) in stops {
+            b.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(*at, ui_color(*col))?)?;
         }
         Ok(b)
     }

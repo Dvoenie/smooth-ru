@@ -1,4 +1,3 @@
-# still.py out.png width columns t t t ... : frames next to each other
 import sys
 
 sys.path.insert(0, 'film/src')

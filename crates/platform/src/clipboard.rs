@@ -1,4 +1,3 @@
-//! Reading and writing the clipboard. Anything a password manager marks as secret is ignored.
 use crate::image::Pixels;
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -7,21 +6,23 @@ use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Clip {
     Text(String),
     Files(Vec<String>),
     Image(Pixels),
-    /// A picture as a PNG file has it, with whatever is transparent in it.
     Png(Vec<u8>),
 }
 
 struct Open;
 impl Open {
     fn new(owner: isize) -> Option<Open> {
-        // Another program may be holding it for a moment.
-        for _ in 0..8 {
+        Open::within(owner, 8)
+    }
+    fn within(owner: isize, tries: u32) -> Option<Open> {
+        for _ in 0..tries {
             if unsafe { OpenClipboard(Some(crate::util::hwnd(owner))) }.is_ok() {
                 return Some(Open);
             }
@@ -38,32 +39,24 @@ impl Drop for Open {
     }
 }
 
-/// The window that last put something in.
 pub fn owner() -> isize {
     unsafe { GetClipboardOwner() }.map_or(0, crate::util::id)
 }
-/// The program that window belongs to, if it can be told.
 pub fn owner_program() -> Option<String> {
     let h = unsafe { GetClipboardOwner() }.ok()?;
     crate::util::process_path(crate::wins::pid(h))
 }
-/// Ask to be told, through `WM_CLIPBOARDUPDATE`, when the clipboard changes.
 pub fn watch(h: isize) {
     unsafe {
         let _ = AddClipboardFormatListener(crate::util::hwnd(h));
     }
 }
 
-/// More than this is not something to keep a note of.
-const LONGEST: usize = 200_000;
-/// Nor are more files than this. A part of them would look like all, and long lists take Windows ever longer.
+pub const LONGEST: usize = 200_000;
 const MOST_FILES: u32 = 2_000;
-/// The name under which programs leave a picture as a PNG file.
 const PNG: PCWSTR = w!("PNG");
 
-/// Text in a block of memory that another program filled, with or without a zero at its end.
-/// # Safety
-/// `g` must be a live handle.
+#[allow(clippy::missing_safety_doc)]
 pub unsafe fn text_in(g: HGLOBAL) -> Option<String> {
     let b = unsafe { copy(g) }?;
     let t = crate::util::text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>());
@@ -84,17 +77,23 @@ unsafe fn copy(g: HGLOBAL) -> Option<Vec<u8>> {
     }
 }
 
-pub fn read(owner: isize) -> Option<Clip> {
-    read_changed(owner, &mut 0)
+pub fn read_text(owner: isize) -> Option<String> {
+    let _open = Open::new(owner)?;
+    unsafe { text_in(HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0)) }
 }
 
-/// Several notifications may refer to the same clipboard contents. Check while
-/// open, before copying or decoding a potentially large bitmap. Zero is unknown.
+pub fn reader() -> isize {
+    unsafe { CreateWindowExW(Default::default(), w!("STATIC"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None) }.map_or(0, crate::util::id)
+}
+
 pub fn read_changed(owner: isize, last: &mut u32) -> Option<Clip> {
     unsafe {
-        let _open = Open::new(owner)?;
+        let _open = Open::within(owner, 400)?;
         let sequence = GetClipboardSequenceNumber();
         if sequence != 0 && sequence == *last {
+            return None;
+        }
+        if secret() {
             return None;
         }
         let clip = read_open()?;
@@ -103,18 +102,22 @@ pub fn read_changed(owner: isize, last: &mut u32) -> Option<Clip> {
     }
 }
 
+fn has(format: u32) -> bool {
+    unsafe { IsClipboardFormatAvailable(format) }.is_ok()
+}
+fn secret() -> bool {
+    let named = |name| Some(unsafe { RegisterClipboardFormatW(name) }).filter(|f| has(*f));
+    named(w!("ExcludeClipboardContentFromMonitorProcessing")).is_some()
+        || named(w!("Clipboard Viewer Ignore")).is_some()
+        || named(w!("CanIncludeInClipboardHistory")).and_then(bytes).is_some_and(|b| b.first() == Some(&0))
+        || named(w!("Chromium internal source URL")).and_then(bytes).is_some_and(|b| from_passwords(&b))
+}
+fn from_passwords(url: &[u8]) -> bool {
+    url.starts_with(b"https://passwords.google.com/")
+}
+
 fn read_open() -> Option<Clip> {
     unsafe {
-        let has = |f: u32| IsClipboardFormatAvailable(f).is_ok();
-        for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("Clipboard Viewer Ignore")] {
-            if has(RegisterClipboardFormatW(name)) {
-                return None;
-            }
-        }
-        let history = RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"));
-        if has(history) && bytes(history).is_some_and(|b| b.first() == Some(&0)) {
-            return None;
-        }
         if has(CF_HDROP.0 as u32) {
             let d = HDROP(GetClipboardData(CF_HDROP.0 as u32).ok()?.0);
             return Some(Clip::Files(dropped(d))).filter(|c| *c != Clip::Files(vec![]));
@@ -122,7 +125,6 @@ fn read_open() -> Option<Clip> {
         if has(CF_UNICODETEXT.0 as u32) {
             return text_in(HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0)).map(Clip::Text);
         }
-        // The usual bitmap knows nothing of transparency.
         let png = RegisterClipboardFormatW(PNG);
         if let Some(b) = has(png).then(|| bytes(png)).flatten().filter(|b| b.starts_with(b"\x89PNG\r\n\x1a\n")) {
             return Some(Clip::Png(b));
@@ -134,7 +136,6 @@ fn read_open() -> Option<Clip> {
     }
 }
 
-/// Paths carried by a drag or a file copy; none if there are too many.
 pub fn dropped(d: HDROP) -> Vec<String> {
     unsafe {
         let n = DragQueryFileW(d, u32::MAX, None);
@@ -151,7 +152,6 @@ pub fn dropped(d: HDROP) -> Vec<String> {
     }
 }
 
-/// A device-independent bitmap. GDI converts every variant for us.
 fn dib(b: &[u8]) -> Option<Pixels> {
     unsafe {
         if b.len() < size_of::<BITMAPINFOHEADER>() {
@@ -159,7 +159,7 @@ fn dib(b: &[u8]) -> Option<Pixels> {
         }
         let h = std::ptr::read_unaligned(b.as_ptr() as *const BITMAPINFOHEADER);
         let (w, rows) = (h.biWidth, h.biHeight.unsigned_abs());
-        if h.biSize < 40 || w <= 0 || rows == 0 || w > 20_000 || rows > 20_000 || !matches!(h.biBitCount, 8 | 16 | 24 | 32) {
+        if h.biSize < 40 || w <= 0 || rows == 0 || w > 20_000 || rows > 20_000 || w as usize * rows as usize > crate::image::MOST_PIXELS || !matches!(h.biBitCount, 8 | 16 | 24 | 32) {
             return None;
         }
         let colors = if h.biBitCount <= 8 {
@@ -180,14 +180,14 @@ fn dib(b: &[u8]) -> Option<Pixels> {
         let dc = GetDC(None);
         let bmp = CreateDIBitmap(dc, Some(&h), CBM_INIT as u32, Some(b.as_ptr().add(start) as _), Some(b.as_ptr() as *const BITMAPINFO), DIB_RGB_COLORS);
         ReleaseDC(None, dc);
-        let mut p = crate::image::from_hbitmap(bmp)?;
+        let p = crate::image::from_hbitmap(bmp);
         let _ = DeleteObject(bmp.into());
+        let mut p = p?;
         p.bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|q| q[3] = 255);
         Some(p)
     }
 }
 
-/// The picture on white paper, from the bottom row up.
 fn as_dib(p: &Pixels) -> Vec<u8> {
     let h = BITMAPINFOHEADER { biSize: 40, biWidth: p.w as i32, biHeight: p.h as i32, biPlanes: 1, biBitCount: 32, ..Default::default() };
     let mut b = Vec::with_capacity(40 + p.bgra.len());
@@ -205,21 +205,39 @@ fn put(format: u32, data: &[u8]) -> bool {
         let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, data.len()) else { return false };
         let p = GlobalLock(g) as *mut u8;
         if p.is_null() {
+            let _ = GlobalFree(Some(g));
             return false;
         }
         std::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
         let _ = GlobalUnlock(g);
-        SetClipboardData(format, Some(HANDLE(g.0))).is_ok()
+        if SetClipboardData(format, Some(HANDLE(g.0))).is_ok() {
+            true
+        } else {
+            let _ = GlobalFree(Some(g));
+            false
+        }
     }
 }
 pub fn write(owner: isize, c: &Clip) -> bool {
+    write_as(owner, c, false)
+}
+pub fn write_secret(owner: isize, t: &str) -> bool {
+    write_as(owner, &Clip::Text(t.into()), true)
+}
+fn write_as(owner: isize, c: &Clip, secret: bool) -> bool {
     unsafe {
         let Some(_open) = Open::new(owner) else { return false };
         let _ = EmptyClipboard();
+        if secret {
+            for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+                if !put(RegisterClipboardFormatW(name), &0u32.to_le_bytes()) {
+                    return false;
+                }
+            }
+        }
         match c {
             Clip::Text(t) => put(CF_UNICODETEXT.0 as u32, &t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<_>>()),
             Clip::Files(f) => {
-                // DROPFILES: offset 20, unicode names, a double zero at the end.
                 let mut b = vec![0u8; 20];
                 b[0] = 20;
                 b[16] = 1;
@@ -227,7 +245,6 @@ pub fn write(owner: isize, c: &Clip) -> bool {
                 put(CF_HDROP.0 as u32, &b)
             }
             Clip::Image(p) => put(CF_DIB.0 as u32, &as_dib(p)),
-            // Both, because half of all programs know only one of them.
             Clip::Png(b) => {
                 let plain = crate::image::decode(b, 0).is_ok_and(|p| put(CF_DIB.0 as u32, &as_dib(&p)));
                 put(RegisterClipboardFormatW(PNG), b) || plain
@@ -240,8 +257,14 @@ pub fn write(owner: isize, c: &Clip) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn pages_with_passwords_are_told_apart() {
+        assert!(from_passwords(b"https://passwords.google.com/entry/1?x=2\0"));
+        for other in ["https://www.google.com/search?q=passwords.google.com", "https://passwords.google.com.example.com/", "https://example.com/https://passwords.google.com/", ""] {
+            assert!(!from_passwords(other.as_bytes()), "{other}");
+        }
+    }
+    #[test]
     fn transparent_pictures_lie_on_white() {
-        // Clear, half red (premultiplied), solid blue, above a row of black.
         let top = [[0, 0, 0, 0], [0, 0, 128, 128], [255, 0, 0, 255]];
         let p = Pixels { w: 3, h: 2, bgra: top.into_iter().chain([[0, 0, 0, 255]; 3]).flatten().collect() };
         let back = dib(&as_dib(&p)).unwrap();
@@ -253,7 +276,6 @@ mod tests {
     fn many_files_are_kept_whole_or_not_at_all() {
         let kept = |n: u32| {
             let paths: Vec<String> = (0..n).map(|i| format!(r"C:\Trip\{i}.jpg")).collect();
-            // DROPFILES, as in `write`.
             let mut b = vec![0u8; 20];
             b[0] = 20;
             b[16] = 1;

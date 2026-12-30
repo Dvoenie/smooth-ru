@@ -1,4 +1,3 @@
-# Smooth, the film. Times are in seconds; b(n) is the n-th beat of the music (129 to the minute).
 import os
 from stage import *
 
@@ -13,7 +12,7 @@ J = {k: json.load(open(LAY + k + '/layers.json', encoding='utf8')) for k in ('vi
 TH = {k: {**{n: v for n, v in J[k]['palette'].items()}, 'name': k} for k in J}
 for k in TH:
     if k != 'light':
-        TH[k]['top'][3], TH[k]['bottom'][3] = 0.50, 0.62  # as thin as the glass goes in the settings
+        TH[k]['top'][3], TH[k]['bottom'][3] = 0.50, 0.62
     else:
         TH[k]['top'][3], TH[k]['bottom'][3] = 0.60, 0.68
 TH['pill'] = TH['violet']
@@ -33,7 +32,6 @@ def level(t, i):
 
 
 def layer(s, mv, th, name, x, y, alpha=1.0, rows=None, cell=None, soft=0.0, clip=None, clipr=0.0, sat=1.0, scale=1.0, dy=0.0):
-    """A part of the interface as the program drew it; `cell` cuts a piece out of it."""
     v = J[th][name]
     w, h = v['at'][2:]
     f = LAY + th + '/' + v['file']
@@ -53,7 +51,6 @@ def layer(s, mv, th, name, x, y, alpha=1.0, rows=None, cell=None, soft=0.0, clip
 
 
 def phrase(s, words, t, t0, t1, y, size=84, col=WHITE, x=960, gap=0.055, shadow=0.34, weight=600, rise=22, anchor='m', each=None, out=0.16):
-    """A line said word by word, coming into focus; gone the same way, quicker."""
     if t < t0 - 0.05 or t > t1 + 0.4:
         return
     if shadow > 0:
@@ -115,7 +112,6 @@ def pointer(s, mv, x, y, k, press=0.0, alpha=1.0):
     s.pic(mv, f, (x - 4 * z, y - 4 * z, 30 * z, 30 * z), alpha)
 
 
-# ---- the bar --------------------------------------------------------------------------------
 ORDER = ['cpu', 'status', 'pill', 'apps', 'ai']
 WID = dict(cpu=135, status=293, apps=388, ai=40)
 PCX = 960.0
@@ -137,7 +133,6 @@ ICONS = J['violet']['bar/apps']['sprites']
 
 
 class Bar:
-    """The islands with everything on them. `born`: when they come out, and from where."""
 
     def __init__(s, pw, ph, states, born=None, at=PCX, wait=1 / 2600.0, most=0.17, hop=(), pull=1.0, up=22):
         s.pw, s.ph, s.states, s.born, s.at, s.hop = pw, ph, states, born, at, hop
@@ -262,7 +257,6 @@ def goo(p0, p1, u, v):
 
 
 def slices(s, mv, th, name, x, y, t, t0, cuts, step=0.016, frm='bottom', clip=None, r=28, out=None, cols=()):
-    """The rows of a panel, each arriving on its own."""
     v = J[th][name]
     w, h = v['at'][2:]
     n = len(cuts) - 1
@@ -295,8 +289,6 @@ def slices(s, mv, th, name, x, y, t, t0, cuts, step=0.016, frm='bottom', clip=No
             )
 
 
-# ============================================================================================
-# 1. An ordinary taskbar. The pointer comes down on it, and it gathers up into one drop.
 ORG = (0, 300, 1080, 0)
 GRAB = b(1.8)
 BURST = b(4)
@@ -331,7 +323,6 @@ def old(s, t):
         lamp=(PCX, 1040, 90),
         lampc=tuple(q * 0.5 * ramp(t, GRAB - 0.03, GRAB + 0.05) * (1 - heat) for q in VIO),
     )
-    # what sits on it is carried along
     f = lambda x: PCX + (x - PCX) * lerp(1, 0.012, e)
     a = 1 - ramp(e, 0.45, 0.86)
     m = c.m @ T(0, dip)
@@ -368,8 +359,6 @@ def old(s, t):
     phrase(s, ['Your', 'taskbar,'], t, -0.16, b(3.45), 462, 112, rise=14)
 
 
-# ============================================================================================
-# 2-5. The islands; the pill up close; the day; Start; the windows.
 PILLT = [
     (BURST, 'pill-music'),
     (b(10), lambda t: 'pill-volume:0.%d' % (30 + 3 * round(clamp((t - b(10) - 0.16) / (BT * 1.35)) * 14))),
@@ -517,7 +506,7 @@ def main(s, t):
         ripc=VIO,
         org=ORG,
     )
-    if t < b(17):  # the pill throws its colour on what is behind
+    if t < b(17):
         i = max(0, sum(t >= q for q, _ in STATEC) - 1)
         col = STATEC[i][1]
         old_ = STATEC[max(i - 1, 0)][1]
@@ -548,7 +537,6 @@ def main(s, t):
         MAIN.content(s, m, t, th, dimmed=barA)
         hot = ramp(t, BURST, BURST + 0.03) * (1 - ramp(t, BURST + 0.03, BURST + 0.30))
         s.light(m, PCX, CY, 150, (1, 0.95, 1), hot * 0.75, 1.5)
-    # -- the day
     if HOME0 <= t < HOME1 + 0.4:
         p, _ = spring(15, 0.76, 0, 0, 1, t - HOME0)
         q, _ = spring(19, 0.80, 0, 0, 1, t - HOME0)
@@ -571,7 +559,6 @@ def main(s, t):
         slices(s, m, 'violet', 'home', HR[0], HR[1], t, HOME0 + 0.06, HCUT, out=HOME1)
         pill_front = True
         MAIN.content(s, m, t, th, only=['pill'])
-    # -- Start and the search in it
     if START0 <= t < ENTER + 0.4:
         p, _ = spring(15, 0.76, 0, 0, 1, t - START0)
         q, _ = spring(18, 0.80, 0, 0, 1, t - START0)
@@ -645,7 +632,6 @@ def main(s, t):
             s.light(m, ox + car[0], oy + 42, 46, VIO, 0.26 * o * pulse(t, tn, 0.02, 0.09))
         if t > ENTER:
             MAIN.content(s, m, t, th, only=['pill'])
-    # -- the windows
     if t > SW0 - 0.02:
         u = t - SW0
         k, _ = spring(16, 0.74, 0, 0, 1, u)
@@ -742,8 +728,6 @@ py3 = (
     .tween(b(18.9), b(1.0), 1052, smooth)
 )
 
-# ============================================================================================
-# 6. A window carried to the other screen.
 GR, LAND = b(38), b(44)
 OFF = 1984
 ST = (1064.0, 825.0)
@@ -796,7 +780,6 @@ def carry(s, t):
     if t > b(40.3):
         BAR2.glass(s, m, t, th, dx=OFF)
         BAR2.content(s, m, t, th, dx=OFF)
-    # the strip of previews over the icon
     g = 1 - ramp(t, b(39.6), b(40))
     sx, sy = ST
     mm = m @ T(0, 26 * (1 - g))
@@ -812,7 +795,6 @@ def carry(s, t):
             R = (sx + x, sy + y, ww, hh)
             s.pic(mm, f'{ROOT}/win/{w["id"]}_1.png', R, g, src=(0, 0, 1, 0.953), clip=R, clipr=10)
         s.line(mm, (sx + 21, sy + 47, 214, 128), 10, 1.5, (1, 1, 1, 0.12 * lift * g), fill=(1, 1, 1, 0.03 * lift * g))
-    # where it will land
     o = ramp(t, b(41.7), b(42.1))
     k, _ = spring(16, 0.6, 0, 0, 1, t - b(41.7))
     if o > 0 and t < LAND + 0.3:
@@ -824,7 +806,6 @@ def carry(s, t):
             (*VIO, o * (1 - ramp(t, LAND, LAND + 0.12))),
             fill=(*VIO, 0.17 * o * (1 - ramp(t, LAND, LAND + 0.12))),
         )
-    # the card itself
     X, Y = dxx(t), dyy(t)
     vx = dxx.both(t - 0.03)[1]
     tl = clamp(vx / 1500, -1, 1)
@@ -870,8 +851,6 @@ def carry(s, t):
     phrase(s, ['to', 'any', 'screen.'], t, b(41.5), LAND - 0.02, 132, 96, each=[b(41.5), b(41.5) + 0.07, b(42)])
 
 
-# ============================================================================================
-# 7. The same three panels, dressed by whatever is behind them.
 C1, C2, C3, C4 = LAND + 0.12, b(46), b(48), b(50)
 oy = Track(-23).to(C1, -9, (5, 0.9)).to(C2, 8, (4.5, 0.9)).to(C3, -5, (4.5, 0.9)).to(C4 - 0.1, 0, (5, 1))
 ox = Track(16).to(C1, 6, (5, 0.8)).to(C3, -2, (4, 0.9))
@@ -960,8 +939,6 @@ def colours(s, t, name):
     )
 
 
-# ============================================================================================
-# 8. The pill says the rest, and comes apart into the mark.
 F = [(C4, 'Just 3 MB.'), (b(52), 'Written in Rust.'), (b(54), 'Open source.')]
 SPLIT = b(56)
 NAME = b(57.5)
@@ -1050,7 +1027,6 @@ def tail(s, t):
                     scale=lerp(0.92, 1, u) * lerp(1, 1.05, v),
                     shadow=0.2,
                 )
-    # the mark: four tiles that were one
     if t > SPLIT - 0.12:
         k1, _ = spring(15, 0.60, 0, 0, 1, t - SPLIT)
         k1 = k1 if t > SPLIT else 0.0
@@ -1127,7 +1103,6 @@ def tail(s, t):
         s.say(m, 'github.com/fursonek/smooth', 960, 772 + 16 * (1 - e), 50, (0.76, 0.71, 1.0), alpha=min(1, u * 2.2), blur=3 * (1 - e), anchor='m')
 
 
-# ---- how one becomes the next --------------------------------------------------------------
 def on_main(t):
     c = main_cam(t)
     return c.at(PCX, CY)
@@ -1138,7 +1113,7 @@ def on_drop(t):
     return c.at(*HOLD)
 
 
-WIPES = [  # start, before, after, from where, colour, length, strength
+WIPES = [
     (BURST, old, main, lambda t: (960, 1000), (0.62, 0.55, 0.95), 0.62, 1.0),
     (C1, carry, lambda s, t: colours(s, t, 'coral'), on_drop, (1.0, 0.72, 0.55), 0.70, 1.0),
     (C2, lambda s, t: colours(s, t, 'coral'), lambda s, t: colours(s, t, 'mint'), lambda t: (420, 760), (0.6, 1.0, 0.85), 0.74, 1.0),

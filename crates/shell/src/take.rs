@@ -1,10 +1,9 @@
-//! Dragging something from the stash into another program. Windows runs such a drag in a loop of its
-//! own until the button is let go. That happens on another thread, so that ours goes on living and
-//! can move the picture: Windows itself draws one only over programs that ask for it.
 use crate::jobs::{Link, Msg};
+use smooth_platform::scroll::Pace;
 use smooth_platform::util::{cursor, thread};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -17,20 +16,17 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
 
-/// What is being dragged.
 pub enum Load {
     Files(Vec<String>),
     Text(String),
 }
 
-/// One of ours is under way, so our own windows do not want it.
 pub static OURS: AtomicBool = AtomicBool::new(false);
 
 #[implement(IDropSource)]
 struct Source;
 impl IDropSource_Impl for Source_Impl {
     fn QueryContinueDrag(&self, esc: BOOL, keys: MODIFIERKEYS_FLAGS) -> HRESULT {
-        // With the buttons swapped, these are swapped too.
         if esc.as_bool() || keys.contains(MK_RBUTTON) || keys.contains(MK_MBUTTON) {
             DRAGDROP_S_CANCEL
         } else if !keys.contains(MK_LBUTTON) {
@@ -44,17 +40,17 @@ impl IDropSource_Impl for Source_Impl {
     }
 }
 
-/// Begin, while the button is down. The answer is `Msg::Taken`; `false` if there will be none.
 pub fn start(link: &Link, load: Load) -> bool {
     let link = link.clone();
     let ui = unsafe { GetCurrentThreadId() };
     OURS.store(true, Relaxed);
     let eyes = link.clone();
     let run = move || unsafe {
+        if let Load::Files(all) = &load {
+            all.iter().for_each(|f| smooth_platform::vault::lend(f));
+        }
         let ole = OleInitialize(None);
         let me = GetCurrentThreadId();
-        // The button went down in one of our windows. Sharing the state of the input with that
-        // thread lets this one take over the pointer.
         let shared = AttachThreadInput(me, ui, true).as_bool();
         let done = drag(&load);
         if shared {
@@ -75,8 +71,29 @@ pub fn start(link: &Link, load: Load) -> bool {
     ok
 }
 
-/// Tell about the pointer once in every picture on the screen, for as long as something is dragged.
-/// The loop of Windows speaks up only over programs that take such things.
+pub struct Beat(Arc<AtomicBool>);
+impl Beat {
+    pub fn start(link: &Link, monitor: isize, hertz: u32) -> Beat {
+        let (on, link, period) = (Arc::new(AtomicBool::new(true)), link.clone(), Duration::from_secs(1) / hertz.max(30));
+        let goes = on.clone();
+        thread("beat", move || {
+            let mut pace = Pace::default();
+            let (mut last, mut first) = (Instant::now(), true);
+            while goes.load(Relaxed) {
+                pace.next(monitor, last + period, period, first);
+                (last, first) = (Instant::now(), false);
+                link.send(Msg::Beat);
+            }
+        });
+        Beat(on)
+    }
+}
+impl Drop for Beat {
+    fn drop(&mut self) {
+        self.0.store(false, Relaxed);
+    }
+}
+
 fn watch(link: &Link) {
     let mut was = None;
     while OURS.load(Relaxed) {
@@ -103,16 +120,13 @@ unsafe fn drag(load: &Load) -> Result<bool> {
         }
         let source: IDropSource = Source.into();
         let mut effect = DROPEFFECT_NONE;
-        // Only ever a copy: the picture belongs to the stash, and what was copied stays where it is.
         let r = DoDragDrop(&data, &source, DROPEFFECT_COPY, &mut effect);
         Ok(r == DRAGDROP_S_DROP && effect != DROPEFFECT_NONE)
     }
 }
 
-/// The same object Explorer would drag, so that every program knows what to do with it.
 unsafe fn files(f: &[String]) -> Result<IDataObject> {
     unsafe {
-        // The shell takes no path with slashes the other way round.
         let id = |p: &String| ILCreateFromPathW(&HSTRING::from(p.replace('/', "\\"))) as *const Common::ITEMIDLIST;
         let ids: Vec<_> = f.iter().map(id).filter(|p| !p.is_null()).collect();
         if ids.is_empty() {
@@ -130,14 +144,16 @@ unsafe fn text(t: &str) -> Result<IDataObject> {
         let g = GlobalAlloc(GMEM_MOVEABLE, b.len() * 2)?;
         let p = GlobalLock(g) as *mut u16;
         if p.is_null() {
+            let _ = GlobalFree(Some(g));
             return Err(E_OUTOFMEMORY.into());
         }
         std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len());
         let _ = GlobalUnlock(g);
         let format = FORMATETC { cfFormat: CF_UNICODETEXT.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
         let medium = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: g }, ..Default::default() };
-        // The object owns the memory from here on.
-        data.SetData(&format, &medium, true)?;
+        data.SetData(&format, &medium, true).inspect_err(|_| {
+            let _ = GlobalFree(Some(g));
+        })?;
         Ok(data)
     }
 }

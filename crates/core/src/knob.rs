@@ -9,10 +9,11 @@ pub enum Knob {
     Bend,
     Fringe,
     Flex,
+    Pull,
 }
 
 impl Knob {
-    pub const ALL: [Knob; 4] = [Knob::Blur, Knob::Bend, Knob::Fringe, Knob::Flex];
+    pub const ALL: [Knob; 5] = [Knob::Blur, Knob::Bend, Knob::Fringe, Knob::Flex, Knob::Pull];
 
     fn of(self, l: &mut Look) -> &mut f32 {
         match self {
@@ -20,6 +21,7 @@ impl Knob {
             Knob::Bend => &mut l.bend,
             Knob::Fringe => &mut l.fringe,
             Knob::Flex => &mut l.flex,
+            Knob::Pull => &mut l.pull,
         }
     }
     pub fn place(self, l: &Look) -> f32 {
@@ -28,6 +30,7 @@ impl Knob {
             Knob::Bend => l.bend,
             Knob::Fringe => l.fringe,
             Knob::Flex => l.flex,
+            Knob::Pull => l.pull,
         };
         v / MOST
     }

@@ -13,7 +13,7 @@ pub(super) const FOUND: [(&str, &str, u64); 7] = [
     ("front view.png", r"D:\Projects\Garden shed", 1240),
 ];
 pub(super) fn file((name, dir, size): &(&str, &str, u64)) -> smooth_core::index::Found {
-    smooth_core::index::Found { name: name.to_string(), path: format!(r"{dir}\{name}"), folder: false, size: size << 10, time: 1_781_000_000, score: 800 }
+    smooth_core::index::Found { name: name.to_string(), path: format!(r"{dir}\{name}"), folder: false, size: size << 10, time: 1_781_000_000, score: 800, rank: (true, 800) }
 }
 pub(super) fn scenery(n: usize) -> Rc<Bitmap> {
     const SIDE: u32 = 96;

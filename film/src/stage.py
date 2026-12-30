@@ -1,11 +1,9 @@
-# Glass, silk, pictures, words and light, on the graphics card.
 import json, math, bisect
 from gl import *
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 import moderngl as M
 
 
-# ---- movement: the springs of the program itself -------------------------------------------
 def spring(w, z, x0, v0, x1, t):
     d = x0 - x1
     if t <= 0:
@@ -33,7 +31,6 @@ PANEL, RETREAT, FOLLOW, SINK, BOUNCE, EMERGE = (15, 0.78), (19, 1), (22, 0.82), 
 
 
 class Track:
-    """A value over time. Every change starts with the speed the last one left."""
 
     def __init__(s, x0):
         s.k = [(-1e9, 's', float(x0), (10, 1), float(x0), 0.0)]
@@ -118,7 +115,6 @@ def pulse(t, t0, rise, fall):
     return 0.0 if u < -rise else (1 + u / rise) ** 2 if u < 0 else math.exp(-u / fall)
 
 
-# ---- space ----------------------------------------------------------------------------------
 def mat(*r):
     return np.array(r, 'f8')
 
@@ -228,7 +224,6 @@ void main(){
   vec3 b=vec3(texture(sharp,uv+off*.86,1.5).r,texture(sharp,uv+off,1.5).g,texture(sharp,uv+off*1.14,1.5).b);
   vec3 c=mix(a,b,pow(1.-t,1.3)*.85);
   float lum=dot(a,vec3(.3,.59,.11)); 
-  // like the program's own glass: the colours behind come through a little stronger than they are
   c=mix(vec3(dot(c,vec3(.3,.59,.11))),c,1.35);
   float yy=clamp((p.y-B[0].y)/max(B[0].w,1.),0.,1.); vec4 tn=mix(top,bottom,yy);
   c=mix(c,tn.rgb,tn.a*(1.-.42*ed));
@@ -270,7 +265,6 @@ COPY = '#version 430\nin vec2 uv; out vec4 o; uniform sampler2D tx; uniform floa
 BLUR = """#version 430
 in vec2 uv; out vec4 o; uniform sampler2D tx; uniform vec2 dir; uniform float sg;
 void main(){ vec4 c=texture(tx,uv); float n=1.; int R=int(min(ceil(sg*2.6),60.)); for(int i=1;i<=R;i+=2){ float a=float(i),b=a+1.,wa=exp(-a*a/(2.*sg*sg)),wb=exp(-b*b/(2.*sg*sg)),w=wa+wb,k=(a*wa+b*wb)/w; c+=(texture(tx,uv+dir*k)+texture(tx,uv-dir*k))*w; n+=2.*w; } o=c/n; }"""
-# two pictures, one inside a circle that grows from where something happened
 WIPE = """#version 430
 in vec2 uv; out vec4 o; uniform sampler2D A,Bt; uniform vec3 C; uniform float amp; uniform vec2 res; uniform vec3 col; uniform float add;
 vec3 at(sampler2D s, vec2 u, vec2 d, float e){ return vec3(texture(s,u+d*(1.-e)).r,texture(s,u+d).g,texture(s,u+d*(1.+e)).b); }
@@ -354,7 +348,6 @@ class Stage(GL):
         s.words = {}
         s.cur = s.A
 
-    # -- pictures
     def load(s, path, im=None):
         if path not in s.tx:
             im = (im or Image.open(path)).convert('RGBA')
@@ -402,7 +395,6 @@ class Stage(GL):
         )
 
     def frost(s, sigma):
-        """What is behind the glass from now on: a sharp copy and a soft one."""
         s.cur.t.build_mipmaps()
         s.cur.t.use(0)
         s.ctx.blend_func = (M.ONE, M.ZERO)
@@ -485,7 +477,6 @@ class Stage(GL):
         s.go('light', mvp, (x - r, y - r, 2 * r, 2 * r), col=tuple(c * k for c in col), ringr=ring, ringw=width, power=power, dark=0.0)
 
     def shade(s, mvp, x, y, w, h, k):
-        """A soft shadow without an edge, for words to stand on."""
         if k > 0.002:
             s.go('light', mvp @ T(x, y) @ S(w, h), (-1, -1, 2, 2), col=(0, 0, 0), ringr=0.0, ringw=0.0, power=1.35, dark=k)
 
@@ -493,7 +484,6 @@ class Stage(GL):
         pm = lambda c: (c[0] * c[3], c[1] * c[3], c[2] * c[3], c[3])
         s.go('line', mvp, (b[0] - 4, b[1] - 4, b[2] + 8, b[3] + 8), b=tuple(b), r=r, w=w, col=pm(col), fillc=pm(fill))
 
-    # -- words: drawn once, sharp and out of focus
     def word(s, text, size, weight=600, opt=36):
         k = (text, size, weight, opt)
         if k not in s.words:
@@ -518,7 +508,6 @@ class Stage(GL):
         return s.words[k]
 
     def say(s, mvp, text, x, y, size, col, alpha=1.0, blur=0.0, weight=600, opt=36, shadow=0.0, anchor='l', scale=1.0):
-        """One word (or line) with its baseline at y; blur 0..4 steps out of focus."""
         lv, w, W, H, m = s.word(text, size, weight, opt)
         if alpha <= 0.002:
             return w
@@ -536,7 +525,6 @@ class Stage(GL):
         s.pic(mv, lv[i + 1], R, alpha * f, tint=a(0), bias=0)
         return w
 
-    # -- putting it together
     def wipe(s, A, B, C, cx, cy, r, amp, col, add):
         s.ctx.blend_func = (M.ONE, M.ZERO)
         C.use()

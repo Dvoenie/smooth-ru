@@ -1,5 +1,3 @@
-//! Minimal effect graph nodes for `CompositionEffectFactory`: the compositor only needs to be
-//! told which Direct2D effect it is and what its properties are.
 use windows::core::*;
 use windows::Foundation::{IPropertyValue, PropertyValue};
 use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectSource_Impl, IGraphicsEffect_Impl};
@@ -46,7 +44,6 @@ impl Effect {
         Effect { id: CLSID_D2D1ColorMatrix, values: vec![Value::Many(m), Value::U32(alpha), Value::Bool(clamp)], sources: vec![source] }.into()
     }
     pub fn blur(source: IGraphicsEffectSource, sigma: f32) -> IGraphicsEffect {
-        // Deviation, optimisation (balanced), border (hard: no transparent edge creeping in).
         Effect { id: CLSID_D2D1GaussianBlur, values: vec![Value::F32(sigma), Value::U32(1), Value::U32(1)], sources: vec![source] }.into()
     }
     pub fn tone(source: IGraphicsEffectSource, (amplitude, exponent, offset): (f32, f32, f32)) -> IGraphicsEffect {
