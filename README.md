@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/images/banner.avif" width="100%" alt="The bar over changing colours: its glass takes them on while the pill shows a song, a message, the volume and a screenshot"></p>
 <h1 align="center">Smooth RU</h1>
 
-[**Скачать smooth.exe для Windows 11 x64**](https://github.com/Dvoenie/smooth-ru/releases/latest/download/smooth.exe) · [**Windows ARM64**](https://github.com/Dvoenie/smooth-ru/releases/latest/download/smooth-arm64.exe) · [Все версии](https://github.com/Dvoenie/smooth-ru/releases)
+[**Скачать smooth.exe для Windows 11 x64**](https://github.com/Dvoenie/smooth-ru/releases/latest/download/smooth.exe) · [Все версии](https://github.com/Dvoenie/smooth-ru/releases)
 
 Smooth RU основан на [basarersek/smooth v0.14.1](https://github.com/basarersek/smooth/tree/v0.14.1) и сохраняет возможности обычной версии Smooth. История основной ветки и лицензия GPL-3.0 сохранены.
 
